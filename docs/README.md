@@ -10,3 +10,8 @@ Build a multi-tenant user management API in Go and PostgreSQL. These documents d
 6. [Authorization middleware and tenant isolation](phase-06-authorization-isolation.md)
 7. [Audit logging, testing and scale](phase-07-audit-scale.md)
 8. [API documentation and final submission](phase-08-delivery.md)
+
+## Coding references for every phase
+
+- **Swagger/OpenAPI** defines the HTTP contract. When adding or changing an endpoint, specify the request, responses, authentication and required permissions before implementing the handler. Update the specification and verify the handler against it in the same pull request.
+- **Graphify** is the code navigation reference for contributors and coding agents. Generate the initial index during Phase 1 once Go source exists. Before each code change, consult the current index to locate affected handlers, services, repositories, callers and tests. Confirm details in the source and refresh the index after structural changes.
