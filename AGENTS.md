@@ -1,0 +1,34 @@
+# Instructions for coding agents
+
+Read this file before changing USI.
+
+## Required reading order
+
+1. `docs/rules.md`
+2. `docs/architecture.md`
+3. `docs/security.md`
+4. `docs/database.md`
+5. `docs/api.md`
+6. `docs/coding-standards.md`
+7. The active `docs/phase-*.md`
+8. `docs/testing.md` and `docs/review-checklist.md`
+
+Use `docs/agent-workflow.md` for the execution procedure. Consult `docs/permissions.md`, `docs/error-catalog.md`, `docs/events.md`, `docs/configuration.md`, `docs/observability.md`, `docs/openapi-guidelines.md` and `docs/graphify.md` when affected.
+
+## Non-negotiable constraints
+
+- One implementation phase equals one pull request.
+- Do not begin a later phase until the current phase acceptance criteria pass.
+- Define or update OpenAPI before implementing endpoint behavior.
+- Use Graphify before structural code changes and refresh it afterwards.
+- Tenant context comes only from verified authentication state.
+- Every tenant-owned database operation is scoped by `tenant_id`.
+- Cross-tenant identifiers return `404` and produce no side effect.
+- Handlers contain transport logic only; services own policy and transactions; repositories own parameterized SQL.
+- Add unit and PostgreSQL integration tests with every behavior change.
+- Do not commit secrets, credentials, generated binaries or environment-specific files.
+- Do not alter architecture, security rules or public contracts without updating the relevant documents and recording a decision when required.
+
+## Working safely
+
+Inspect the current branch, status and existing changes before editing. Preserve user changes. Make the smallest coherent change for the active phase. Run formatters and relevant tests. In the pull request, list changed behavior, tests, migrations, OpenAPI changes, security impact and acceptance evidence. Stop and request a decision when requirements conflict or a change crosses phase boundaries.
