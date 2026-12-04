@@ -73,6 +73,22 @@ Every response carries an `X-Request-ID` header equal to `meta.request_id`. A cl
 
 Use bounded cursor pagination for large collections. Default page size is 20 and maximum is 100 unless documented otherwise. Query parameters are `page_size` and `cursor`; an out-of-range `page_size` or a malformed `cursor` returns `422 validation_failed`. Cursors are opaque to clients. Internally they encode the `(created_at, id)` key of the last returned row, and repositories order by `created_at, id` and fetch one extra row to detect the next page (`internal/pagination`). Ordering must be deterministic with a unique tie-breaker. Filters are allow-listed, typed and tenant scoped. Counts must use the same predicates as data queries.
 
+## Tenants and members
+
+Contract: `api/openapi.yaml`. Policy: [ADR 0003](adr/0003-platform-admins-and-member-onboarding.md).
+
+- **Platform tenants** (`/api/v1/platform/tenants`, `platform_admin`): create, read, list (optional `status` filter) and rename any tenant. `POST …/{tenant_id}/suspend` and `…/reactivate` change status. Suspension also revokes the tenant's active sessions. A transition from the wrong state returns `409 conflict`. A duplicate `code` returns `409`.
+- **Current tenant** (`/api/v1/tenant`, `tenant:read` / `tenant:update`): the caller's own tenant, taken from the verified principal. Only `name` can change.
+- **Members** (`/api/v1/users`, `user:*`): resources are memberships. `id` is the membership ID and `user_id` is the global identity.
+  - `POST` takes `email`, an initial `password` (12 characters to 72 bytes) and an optional `status` (`active` or `inactive`). Email is trimmed and lower-cased.
+  - When the identity already exists, the password is ignored and the identity keeps its credentials.
+  - A live membership with the same email returns `409 conflict`.
+  - `GET` lists members with optional `status` and `email` (prefix) filters.
+  - `PATCH` changes `status`.
+  - `DELETE` soft-deletes the membership, revokes its sessions and returns `204`. The identity and its other memberships are unchanged.
+- **Tenant input:** tenant identifiers in the query, headers or body never select a tenant. Unknown query parameters and headers are ignored. Unknown body fields return `400 invalid_json`.
+- **Not found:** identifiers that are malformed, unknown or belong to another tenant all return `404 resource_not_found`, with no side effect.
+
 ## Idempotency and concurrency
 
 Document retry behavior for every mutation. Use database uniqueness constraints to make creation safe. Where lost updates matter, use a version or `updated_at` precondition and return `409` on conflict.

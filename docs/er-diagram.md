@@ -1,11 +1,12 @@
 # Entity-relationship diagram
 
-This is the schema as of migration `0004`. Source of truth: `migrations/*.sql`.
+This is the schema as of migration `0005`. Source of truth: `migrations/*.sql`.
 
 ```mermaid
 erDiagram
     tenants ||--o{ tenant_users : "has members"
     users   ||--o{ tenant_users : "joins tenants"
+    users   ||--o| platform_admins : "may be granted"
     tenants ||--o{ roles : "defines"
     tenant_users ||--o{ user_roles : "holds"
     roles        ||--o{ user_roles : "assigned via"
@@ -33,6 +34,11 @@ erDiagram
         text status "active | disabled"
         timestamptz created_at
         timestamptz updated_at
+    }
+    platform_admins {
+        uuid user_id PK "FK users"
+        timestamptz granted_at
+        text note "at most 500 characters"
     }
     tenant_users {
         uuid id PK
@@ -102,6 +108,7 @@ erDiagram
 | `tenants` | Root | — |
 | `users` | Global | Unique normalized email |
 | `permissions` | Global | Unique `resource:action` key |
+| `platform_admins` | Global | One row per user (`user_id` primary key). Written only by `usi-migrate platform-admin` ([ADR 0003](adr/0003-platform-admins-and-member-onboarding.md)) |
 | `tenant_users` | Tenant | `tenant_id` FK. `UNIQUE (tenant_id, id)` and `UNIQUE (tenant_id, id, user_id)` are the targets for composite FKs |
 | `roles` | Tenant | `tenant_id` FK. `UNIQUE (tenant_id, id)` is the target for composite FKs |
 | `user_roles` | Tenant | The membership and the role are both referenced through `(tenant_id, …)`, so they must share a tenant |
@@ -113,6 +120,7 @@ erDiagram
 ## Cardinalities
 
 - A user has zero or more memberships, at most one live membership per tenant.
+- A user is a platform administrator at most once. Platform administration grants no tenant membership.
 - A membership has zero or more roles. A role is held by zero or more memberships in its own tenant.
 - A role grants zero or more permissions. A permission is granted by zero or more roles across all tenants.
 - A membership has zero or more sessions. A session has one or more refresh tokens, and exactly one of them is unrotated while the session is usable.

@@ -33,6 +33,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [ADR template](adr/0000-template.md)
 - [ADR 0001: Phase 1 service foundation](adr/0001-phase-1-service-foundation.md)
 - [ADR 0002: Schema migrations and session storage](adr/0002-schema-migrations-and-session-storage.md)
+- [ADR 0003: Platform administrators and member onboarding](adr/0003-platform-admins-and-member-onboarding.md)
 - [Glossary](glossary.md)
 - [Contributing guide](../CONTRIBUTING.md)
 

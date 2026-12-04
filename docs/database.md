@@ -10,6 +10,7 @@ Use one PostgreSQL database and one shared normalized schema. Global user identi
 |---|---|---|
 | `tenants` | Organization identity, unique code and status | Root entity |
 | `users` | Global login identity and password hash | Global |
+| `platform_admins` | Users who hold platform authority ([ADR 0003](adr/0003-platform-admins-and-member-onboarding.md)) | Global |
 | `tenant_users` | User membership and tenant-specific state | Tenant |
 | `roles` | Tenant-defined roles | Tenant |
 | `permissions` | Global `resource:action` catalog | Global |
@@ -52,7 +53,7 @@ Migrations are ordered, immutable after release and executed by a dedicated comm
 ### Implementation
 
 - **Files:** `migrations/NNNN_description.sql`, with versions contiguous from `0001`. They are embedded in the `usi-migrate` and `usi-api` binaries.
-- **Command:** `usi-migrate up | status | seed` (`cmd/migrate`). Locally, run `make migrate`, `make migrate-status` and `make seed`. Docker Compose runs `up` as a one-shot service before the API starts. The API never migrates.
+- **Command:** `usi-migrate up | status | seed` and `usi-migrate platform-admin grant <email> [note] | revoke <email>` (`cmd/migrate`). Locally, run `make migrate`, `make migrate-status` and `make seed`. Docker Compose runs `up` as a one-shot service before the API starts. The API never migrates.
 - **Safety:**
   - Each migration runs in one transaction together with its `schema_migrations` row.
   - A PostgreSQL advisory lock serializes concurrent runners.
@@ -60,8 +61,8 @@ Migrations are ordered, immutable after release and executed by a dedicated comm
 - **Readiness:** `/health/ready` returns 503 until the schema matches the build exactly.
 - **Rollback policy:** forward-only. Every file carries a `Repair:` comment; a unit test enforces it. To fix a released migration, add a new one. Never edit or delete a released file. An unreleased migration may be edited before merge, after resetting local databases with `docker compose down -v`.
 - **PostgreSQL version:** 18 or later is required. Primary keys default to the built-in `uuidv7()`, which is time-ordered for index locality.
-- **Permission catalog:** reference data needed in every environment, so it is inserted by migration `0002`, not by seeds.
-- **Seeds:** `seeds/dev.sql` uses fixed IDs and `ON CONFLICT DO NOTHING`, so running it twice is a no-op. `usi-migrate seed` refuses to run when `APP_ENV` is `staging` or `production`. Every seeded user's password is the documented development value `usi-dev-password`.
+- **Permission catalog:** reference data needed in every environment, so it is inserted by migration `0002`, not by seeds. Migration `0005` removed `tenant:suspend`, leaving 20 keys.
+- **Seeds:** `seeds/dev.sql` uses fixed IDs and `ON CONFLICT DO NOTHING`, so running it twice is a no-op. `usi-migrate seed` refuses to run when `APP_ENV` is `staging` or `production`. Every seeded user's password is the documented development value `usi-dev-password`. The seeds also make `ops@example.com` a platform administrator with no tenant memberships.
 
 See [er-diagram.md](er-diagram.md) for the relations, ownership, cardinalities and index map.
 
@@ -72,6 +73,11 @@ See [er-diagram.md](er-diagram.md) for the relations, ownership, cardinalities a
   - Each refresh marks the presented `refresh_tokens` row rotated and inserts its replacement. Only SHA-256 digests are stored.
   - A partial unique index allows one unrotated token per session, so two concurrent refreshes cannot both succeed.
   - Presenting a rotated token is reuse, and revokes the session.
+- **Membership lifecycle (Phase 3):**
+  - Creating a member finds or creates the global identity, then inserts the membership, in one transaction. An existing identity keeps its password hash.
+  - Removal sets `tenant_users.deleted_at` and revokes the membership's sessions (`membership_ended`) in the same transaction. The identity and its other memberships are unchanged.
+  - Suspending a tenant revokes all of its active sessions (`tenant_suspended`) in the same transaction.
+  - Lists order by `(created_at, id)` and page with keyset cursors.
 - **Authorization cache version:** `tenants.authz_version` is the version services increment when grants or assignments change.
 - **Audit log:** append-only through triggers that reject UPDATE, DELETE and TRUNCATE for every role, including the owner. Phase 7 owns retention and partitioning, which need an explicit, reviewed procedure.
 - **Index changes from the list above:**
