@@ -83,7 +83,13 @@ See [er-diagram.md](er-diagram.md) for the relations, ownership, cardinalities a
   - Removal sets `tenant_users.deleted_at` and revokes the membership's sessions (`membership_ended`) in the same transaction. The identity and its other memberships are unchanged.
   - Suspending a tenant revokes all of its active sessions (`tenant_suspended`) in the same transaction.
   - Lists order by `(created_at, id)` and page with keyset cursors.
-- **Authorization cache version:** `tenants.authz_version` is the version services increment when grants or assignments change.
+- **Authorization cache version:** `tenants.authz_version` is the version services increment when grants or assignments change. Every successful grant, revoke, assign, unassign or role deletion increments it in the same transaction (ADR 0005).
+- **System roles (migration 0007, ADR 0005):**
+  - `roles.is_system` marks each tenant's built-in `Administrator` role.
+  - `roles_one_system_per_tenant` allows one per tenant, and `roles_system_not_deleted` forbids soft-deleting it.
+  - The role holds explicit `role_permissions` rows for every catalog key.
+  - Changes that could remove the last administrator lock the system-role row first, so they serialize per tenant.
+- **Effective permissions:** each authenticated tenant request aggregates the membership's live role grants after the session check.
 - **Audit log:** append-only through triggers that reject UPDATE, DELETE and TRUNCATE for every role, including the owner. Phase 7 owns retention and partitioning, which need an explicit, reviewed procedure.
 - **Index changes from the list above:**
   - `roles (tenant_id, name)` is implemented as the partial unique index `roles (tenant_id, lower(name)) WHERE deleted_at IS NULL`, because role names are unique ignoring case among live roles.
