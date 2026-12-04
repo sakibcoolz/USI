@@ -31,3 +31,9 @@ Review correctness and tenant isolation before style. Check authorization defaul
 ## Compatibility
 
 Do not break API contracts, stored data or migration order without an explicit decision record. Deprecations require documentation and a transition path.
+
+## Track phase progress in Linear
+
+When work starts on a phase task, move its issue to In Progress under the matching milestone in the [USI Linear project](https://linear.app/recruit-verse/project/usi-5827c950e591/overview). While work is underway, update the issue when a deliverable is ready, a blocker appears or clears, or a pull request opens. Include the GitHub PR link and the next step. Mark the task done after its acceptance criteria pass and the change merges.
+
+If workspace limits prevent issue creation, record dated progress updates in the phase milestone description, preserving its scope and earlier entries. Transfer the updates to the issue once issue creation is available.
