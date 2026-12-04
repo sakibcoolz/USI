@@ -71,3 +71,25 @@ func TestValidatePassword(t *testing.T) {
 		})
 	}
 }
+
+func TestBcryptCompare(t *testing.T) {
+	h, err := auth.NewBcryptHasher(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := h.Hash(context.Background(), "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.Compare(hash, "correct horse battery") {
+		t.Fatal("matching password rejected")
+	}
+	for _, pw := range []string{"", "correct horse batterY", "correct horse battery" + strings.Repeat("x", 72)} {
+		if h.Compare(hash, pw) {
+			t.Fatalf("Compare(%q) = true", pw)
+		}
+	}
+	if h.Compare("not-a-bcrypt-hash", "correct horse battery") {
+		t.Fatal("malformed hash matched")
+	}
+}

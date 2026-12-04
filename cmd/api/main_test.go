@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -41,11 +42,16 @@ func TestRunFailsFastOnInvalidConfig(t *testing.T) {
 // password must never be logged, and shutdown must be clean.
 func TestRunServesWithoutDatabase(t *testing.T) {
 	const password = "unit-test-password"
+	// A fixed, obviously fake 32-byte seed built at runtime, so no key-shaped
+	// literal sits in the repository.
+	signingKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	env := map[string]string{
 		"APP_ENV":          "test",
 		"HTTP_ADDR":        "127.0.0.1:0",
 		"DATABASE_URL":     "postgres://usi:" + password + "@127.0.0.1:1/usi?sslmode=disable&connect_timeout=1",
 		"SHUTDOWN_TIMEOUT": "5s",
+		"BCRYPT_COST":      "4",
+		"JWT_SIGNING_KEY":  signingKey,
 	}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 
@@ -104,8 +110,8 @@ func TestRunServesWithoutDatabase(t *testing.T) {
 	}
 
 	out := logs.String()
-	if strings.Contains(out, password) {
-		t.Fatalf("logs contain the database password:\n%s", out)
+	if strings.Contains(out, password) || strings.Contains(out, signingKey) {
+		t.Fatalf("logs contain a secret:\n%s", out)
 	}
 	for _, want := range []string{`"msg":"server started"`, `"msg":"readiness check failed"`, `"msg":"server stopped"`} {
 		if !strings.Contains(out, want) {

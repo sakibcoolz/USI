@@ -23,6 +23,7 @@ import (
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/platform/migrate"
+	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
 	"github.com/sakibcoolz/USI/internal/user"
 	"github.com/sakibcoolz/USI/migrations"
@@ -54,7 +55,8 @@ func main() {
 // the server accepts connections (used by tests).
 func run(ctx context.Context, lookup config.LookupFunc, logOut io.Writer, ready chan<- string) error {
 	cfg, err := config.Load(lookup)
-	if err != nil {
+	authCfg, authErr := config.LoadAuth(lookup)
+	if err := errors.Join(err, authErr); err != nil {
 		return err
 	}
 
@@ -70,7 +72,7 @@ func run(ctx context.Context, lookup config.LookupFunc, logOut io.Writer, ready 
 	}
 	defer db.Close()
 
-	handler, err := newHandler(logger, db, cfg)
+	handler, err := newHandler(ctx, logger, db, cfg, authCfg)
 	if err != nil {
 		return err
 	}
@@ -125,7 +127,7 @@ func newLogger(w io.Writer, cfg config.Config) *slog.Logger {
 }
 
 // newHandler wires every dependency, route and the middleware stack.
-func newHandler(logger *slog.Logger, db *sql.DB, cfg config.Config) (http.Handler, error) {
+func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config.Config, authCfg config.Auth) (http.Handler, error) {
 	// The API never applies migrations itself; usi-migrate does, as a
 	// separate deployment step. Readiness stays 503 until the schema matches
 	// this build.
@@ -155,13 +157,24 @@ func newHandler(logger *slog.Logger, db *sql.DB, cfg config.Config) (http.Handle
 		return nil, err
 	}
 
-	// Authenticate stays nil until Phase 4 issues tokens: every non-public
-	// route answers 401.
-	rt := &httpx.Router{}
+	accessTokens, err := session.NewAccessTokens(authCfg, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := session.NewService(ctx, pool, session.Repository{}, hasher, accessTokens, authCfg.RefreshTokenTTL, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	sessionHandler := session.NewHandler(sessions)
+
+	// Every non-public route authenticates the bearer access token and
+	// re-checks its session on each request (ADR 0004).
+	rt := &httpx.Router{Authenticate: sessionHandler.Authenticate}
 	registerRoutes(rt, handlers{
-		health:  healthHandler,
-		tenants: tenant.NewHandler(tenants),
-		users:   user.NewHandler(users),
+		health:   healthHandler,
+		sessions: sessionHandler,
+		tenants:  tenant.NewHandler(tenants),
+		users:    user.NewHandler(users),
 	})
 
 	return httpx.Chain(rt.Handler(),
@@ -172,9 +185,10 @@ func newHandler(logger *slog.Logger, db *sql.DB, cfg config.Config) (http.Handle
 }
 
 type handlers struct {
-	health  *health.Handler
-	tenants *tenant.Handler
-	users   *user.Handler
+	health   *health.Handler
+	sessions *session.Handler
+	tenants  *tenant.Handler
+	users    *user.Handler
 }
 
 // registerRoutes declares every operation with its access class and, for
@@ -183,6 +197,7 @@ type handlers struct {
 func registerRoutes(rt *httpx.Router, h handlers) {
 	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/live", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.health.Live)})
 	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/ready", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.health.Ready)})
+	h.sessions.Routes(rt)
 	h.tenants.Routes(rt)
 	h.users.Routes(rt)
 }

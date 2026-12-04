@@ -17,7 +17,7 @@ Development is documentation-first and proceeds through eight pull-request phase
 
 ## Development status
 
-Phases 1 to 3 are in place. Phase 1 provides the service skeleton, configuration, error envelope, request IDs, pagination primitives, health endpoints, Docker Compose and CI. Phase 2 provides the PostgreSQL schema, the migration command and development seeds ([ER diagram](docs/er-diagram.md)). Phase 3 provides tenant lifecycle and member management services and routes ([ADR 0003](docs/adr/0003-platform-admins-and-member-onboarding.md)). Those routes answer `401` until Phase 4 adds authentication. Do not invent commands that do not yet exist.
+Phases 1 to 4 are in place. Phase 1 provides the service skeleton, configuration, error envelope, request IDs, pagination primitives, health endpoints, Docker Compose and CI. Phase 2 provides the PostgreSQL schema, the migration command and development seeds ([ER diagram](docs/er-diagram.md)). Phase 3 provides tenant lifecycle and member management services and routes ([ADR 0003](docs/adr/0003-platform-admins-and-member-onboarding.md)). Phase 4 provides email/password login, Ed25519 access tokens, rotating refresh tokens and platform-administrator login ([ADR 0004](docs/adr/0004-access-tokens-and-sessions.md)). Platform routes work end to end. Tenant routes other than logout answer `403` until Phase 5 resolves role permissions. Do not invent commands that do not yet exist.
 
 ## Quick start
 
@@ -25,6 +25,7 @@ You need Docker with Compose v2. Go 1.27.4 and Node.js 22 are needed only to run
 
 ```sh
 cp .env.example .env          # then change POSTGRES_PASSWORD
+make jwt-key                  # adds a random JWT_SIGNING_KEY to .env
 docker compose up --build -d  # or: make up (starts PostgreSQL, applies migrations, then starts the API)
 make seed                     # optional: two tenants, four users, roles and grants
 
@@ -35,6 +36,17 @@ curl localhost:8080/health/ready   # 200 when PostgreSQL is reachable and the sc
 `make migrate-status` lists the applied migrations. Stop the stack with `make down`; reset the database with `docker compose down -v`.
 
 Seeded users are `alice@example.com` (in both tenants), `bob@example.com`, `carol@example.com` and the platform administrator `ops@example.com`, who has no tenant membership. Grant platform administration with `go run ./cmd/migrate platform-admin grant <email>`. All use the development-only password `usi-dev-password`.
+
+```sh
+# Tenant login: returns an access token and a refresh token for acme.
+curl -s localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"tenant_code":"acme","email":"alice@example.com","password":"usi-dev-password"}'
+
+# Platform login, then a platform route.
+TOKEN=$(curl -s localhost:8080/api/v1/platform/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"ops@example.com","password":"usi-dev-password"}' | jq -r .data.access_token)
+curl -s localhost:8080/api/v1/platform/tenants -H "Authorization: Bearer $TOKEN"
+```
 
 ## Checks
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
+	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
 	"github.com/sakibcoolz/USI/internal/user"
 )
@@ -74,7 +75,7 @@ func registeredRoutes(t *testing.T) []httpx.Route {
 		t.Fatal(err)
 	}
 	rt := &httpx.Router{}
-	registerRoutes(rt, handlers{health: h, tenants: tenant.NewHandler(nil), users: user.NewHandler(nil)})
+	registerRoutes(rt, handlers{health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil), users: user.NewHandler(nil)})
 	return rt.Routes()
 }
 
@@ -106,6 +107,13 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 		}
 		if r.Access == httpx.AccessPublic && (op.Security == nil || len(*op.Security) != 0) {
 			t.Errorf("%s %s is public but does not declare `security: []`", r.Method, r.Path)
+		}
+		if r.Access == httpx.AccessTenantMember || r.Access == httpx.AccessTenantSession || r.Access == httpx.AccessPlatformAdmin {
+			for _, status := range []string{"401", "403"} {
+				if _, ok := op.Responses[status]; !ok {
+					t.Errorf("%s %s is a protected route but does not document %s", r.Method, r.Path, status)
+				}
+			}
 		}
 		if r.Access == httpx.AccessTenantMember {
 			for _, status := range []string{"401", "403", "404"} {

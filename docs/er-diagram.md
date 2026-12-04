@@ -1,6 +1,6 @@
 # Entity-relationship diagram
 
-This is the schema as of migration `0005`. Source of truth: `migrations/*.sql`.
+This is the schema as of migration `0006`. Source of truth: `migrations/*.sql`.
 
 ```mermaid
 erDiagram
@@ -14,6 +14,8 @@ erDiagram
     permissions  ||--o{ role_permissions : "granted via"
     tenant_users ||--o{ sessions : "signs in as"
     sessions     ||--o{ refresh_tokens : "rotates"
+    users        ||--o{ platform_sessions : "signs in as platform admin"
+    platform_sessions ||--o{ platform_refresh_tokens : "rotates"
     tenants      |o--o{ audit_logs : "records (NULL = platform)"
     users        |o--o{ audit_logs : "acts in"
     tenant_users |o--o{ audit_logs : "acts as"
@@ -86,6 +88,20 @@ erDiagram
         timestamptz expires_at
         timestamptz rotated_at
     }
+    platform_sessions {
+        uuid id PK
+        uuid user_id FK
+        timestamptz expires_at "absolute"
+        timestamptz revoked_at
+        text revoked_reason "logout | refresh_reuse | admin | grant_revoked"
+    }
+    platform_refresh_tokens {
+        uuid id PK
+        uuid session_id FK "one unrotated token per session"
+        bytea token_hash UK "SHA-256, 32 bytes"
+        timestamptz expires_at
+        timestamptz rotated_at
+    }
     audit_logs {
         uuid id PK
         uuid tenant_id FK "nullable"
@@ -115,6 +131,8 @@ erDiagram
 | `role_permissions` | Tenant | The role is referenced through `(tenant_id, role_id)`. The permission is global |
 | `sessions` | Tenant | `(tenant_id, tenant_user_id, user_id)` must match one membership row |
 | `refresh_tokens` | Tenant | The session is referenced through `(tenant_id, session_id)` |
+| `platform_sessions` | Global | References `users`. Valid only while the user holds a platform grant, checked per request |
+| `platform_refresh_tokens` | Global | References `platform_sessions` |
 | `audit_logs` | Tenant, or platform when `tenant_id` is NULL | An acting membership is referenced through `(tenant_id, actor_tenant_user_id)`. Triggers reject UPDATE, DELETE and TRUNCATE |
 
 ## Cardinalities
@@ -145,6 +163,9 @@ Rules a foreign key cannot express are enforced by services:
 | `sessions_tenant_user_idx (tenant_id, user_id, revoked_at)` | Active sessions of a user in a tenant |
 | `refresh_tokens_token_hash_key (token_hash)` | Refresh lookup by digest |
 | `refresh_tokens_one_current_per_session (session_id) WHERE rotated_at IS NULL` | Prevents two concurrent refreshes from both succeeding |
+| `platform_sessions_user_idx (user_id, revoked_at)` | Revoke a user's platform sessions |
+| `platform_refresh_tokens_token_hash_key (token_hash)` | Platform refresh lookup by digest |
+| `platform_refresh_tokens_one_current_per_session (session_id) WHERE rotated_at IS NULL` | One current platform refresh token per session |
 | `audit_logs_tenant_history_idx (tenant_id, created_at DESC, id DESC)` | Tenant audit history, newest first |
 
 Phase 7 confirms these with query plans on representative data.

@@ -58,3 +58,27 @@ func TestContextRoundTrip(t *testing.T) {
 		t.Fatalf("FromContext() = %+v", got)
 	}
 }
+
+func TestRequireTenantSession(t *testing.T) {
+	member := principal.ForTenant("u1", "t1", "m1")
+	member.SessionID = "s1"
+	ops := principal.ForPlatformAdmin("u2")
+	ops.SessionID = "s2"
+	tests := []struct {
+		name string
+		p    principal.Principal
+		want error
+	}{
+		{name: "anonymous", p: principal.Principal{}, want: apperr.ErrUnauthenticated},
+		{name: "platform admin", p: ops, want: apperr.ErrPermissionDenied},
+		{name: "member without session", p: principal.ForTenant("u1", "t1", "m1"), want: apperr.ErrPermissionDenied},
+		{name: "member with no permissions", p: member},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.p.RequireTenantSession(); !errors.Is(err, tt.want) && !(tt.want == nil && err == nil) {
+				t.Fatalf("RequireTenantSession() = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}

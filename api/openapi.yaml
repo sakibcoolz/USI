@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -13,6 +13,13 @@ info:
     - `platform_admin`: platform administration outside any tenant.
     - `tenant_member`: an active membership in the token's tenant plus the
       permission named in `x-usi-permission`.
+    - `tenant_session`: an active membership in the token's tenant, with no
+      catalog permission (logout).
+
+    Access tokens are EdDSA (Ed25519) JWTs. Each request re-checks that the
+    token's session is live and that its user, membership and tenant are
+    active, so revocation and suspension apply immediately. Tenant tokens and
+    platform tokens are different token types and are never interchangeable.
 
     Health endpoints live outside the versioned base path `/api/v1`.
   license:
@@ -24,6 +31,10 @@ servers:
 tags:
   - name: Health
     description: Liveness and readiness probes.
+  - name: Authentication
+    description: Tenant login, refresh-token rotation and logout.
+  - name: Platform authentication
+    description: Login for platform administrators. Issues platform tokens only.
   - name: Platform tenants
     description: Organization lifecycle. Platform administrators only.
   - name: Current tenant
@@ -82,6 +93,143 @@ paths:
           $ref: "#/components/responses/MethodNotAllowed"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in to one organization
+      description: |
+        Verifies the email and password, then selects the caller's active
+        membership in the organization named by `tenant_code`. The organization
+        and the account must be active. Every failure returns the same
+        `401 invalid_credentials`, so responses do not reveal whether an email
+        exists or belongs to the organization. Responses carry
+        `Cache-Control: no-store`.
+      tags: [Authentication]
+      security: []
+      x-usi-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+            example: { tenant_code: acme, email: alice@example.com, password: usi-dev-password }
+      responses:
+        "200":
+          description: Signed in. Returns an access token and a refresh token for one tenant session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTokenResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshTokens
+      summary: Rotate a refresh token
+      description: |
+        Exchanges a refresh token for a new access token and a new refresh
+        token for the same tenant session. The presented token is consumed.
+        Presenting a consumed token is reuse: the whole session is revoked and
+        the call returns `401 session_revoked`. Two concurrent refreshes with
+        the same token therefore leave at most one winner, and the session is
+        revoked. The tenant always comes from the stored session; the request
+        cannot name one. The user, membership and tenant must still be active.
+      tags: [Authentication]
+      security: []
+      x-usi-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: Rotated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantTokenResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: End the current session
+      description: Revokes the session named by the access token. Its refresh tokens stop working at once.
+      tags: [Authentication]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_session
+      responses:
+        "204": { description: Signed out. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/platform/auth/login:
+    post:
+      operationId: platformLogin
+      summary: Sign in as a platform administrator
+      description: |
+        Verifies the email and password of a user listed as a platform
+        administrator. The resulting tokens work only on platform routes.
+        Every failure returns the same `401 invalid_credentials`.
+      tags: [Platform authentication]
+      security: []
+      x-usi-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlatformLoginRequest" }
+            example: { email: ops@example.com, password: usi-dev-password }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformTokenResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/platform/auth/refresh:
+    post:
+      operationId: platformRefreshTokens
+      summary: Rotate a platform refresh token
+      description: Same rotation and reuse rules as `/api/v1/auth/refresh`. Tenant refresh tokens are rejected here, and platform refresh tokens are rejected there.
+      tags: [Platform authentication]
+      security: []
+      x-usi-access: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: Rotated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformTokenResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/platform/auth/logout:
+    post:
+      operationId: platformLogout
+      summary: End the current platform session
+      tags: [Platform authentication]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      responses:
+        "204": { description: Signed out. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/platform/tenants:
     post:
       operationId: createTenant
@@ -402,7 +550,9 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Short-lived access token bound to one tenant and session (Phase 4).
+      description: |
+        Short-lived EdDSA access token. Tenant tokens are bound to one tenant,
+        membership and session; platform tokens to one platform session.
   headers:
     RequestID:
       description: |
@@ -530,6 +680,63 @@ components:
           $ref: "#/components/schemas/Error"
         meta:
           $ref: "#/components/schemas/Meta"
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_code, email, password]
+      properties:
+        tenant_code: { type: string, minLength: 1, maxLength: 63, description: Code of the organization to sign in to. }
+        email: { type: string, minLength: 1, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+    PlatformLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, minLength: 1, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+    TokenPair:
+      type: object
+      additionalProperties: false
+      required: [token_type, access_token, expires_in, refresh_token, refresh_token_expires_at, session_id, user_id]
+      properties:
+        token_type: { type: string, enum: [Bearer] }
+        access_token: { type: string, description: "EdDSA JWT. Send as `Authorization: Bearer <token>`." }
+        expires_in: { type: integer, minimum: 1, description: Access-token lifetime in seconds. }
+        refresh_token: { type: string, description: "Opaque and single-use. Only its SHA-256 digest is stored." }
+        refresh_token_expires_at:
+          $ref: "#/components/schemas/Timestamp"
+          description: Absolute end of the session. Rotation does not extend it.
+        session_id: { $ref: "#/components/schemas/ID" }
+        user_id: { $ref: "#/components/schemas/ID" }
+    TenantTokens:
+      allOf:
+        - $ref: "#/components/schemas/TokenPair"
+        - type: object
+          required: [tenant_id, membership_id]
+          properties:
+            tenant_id: { $ref: "#/components/schemas/ID" }
+            membership_id: { $ref: "#/components/schemas/ID" }
+    TenantTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/TenantTokens" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    PlatformTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/TokenPair" }
+        meta: { $ref: "#/components/schemas/Meta" }
     TenantStatus:
       type: string
       enum: [active, suspended]
@@ -675,8 +882,23 @@ components:
               message: The request is invalid.
               details: [{ field: email, reason: invalid_format }]
             meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    InvalidCredentials:
+      description: |
+        The credentials are not accepted. Login failures are always
+        `invalid_credentials`. Refresh returns `token_expired` for an expired
+        refresh token and `session_revoked` for a revoked session, a reused
+        token or an inactive user, membership or tenant.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: invalid_credentials, message: The credentials are not valid. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
     Unauthorized:
-      description: Authentication is missing, invalid or expired.
+      description: |
+        Authentication is missing (`authentication_required`), the access
+        token is invalid (`invalid_credentials`) or expired (`token_expired`),
+        or its session is no longer active (`session_revoked`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }

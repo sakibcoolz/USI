@@ -17,6 +17,7 @@ Use one PostgreSQL database and one shared normalized schema. Global user identi
 | `user_roles` | Roles assigned to a tenant membership | Tenant |
 | `role_permissions` | Permissions granted to a tenant role | Tenant |
 | `sessions` | Tenant-bound refresh session and revocation state | Tenant |
+| `platform_sessions`, `platform_refresh_tokens` | Platform-administrator sessions and their rotating refresh tokens ([ADR 0004](adr/0004-access-tokens-and-sessions.md)) | Global |
 | `audit_logs` | Immutable security and mutation history | Tenant where applicable |
 
 Use UUID primary keys unless a measured reason supports another strategy. Store timestamps as `timestamptz` in UTC. Use constrained enums or check constraints for statuses. Soft deletion uses `deleted_at` and does not erase audit history.
@@ -71,6 +72,10 @@ See [er-diagram.md](er-diagram.md) for the relations, ownership, cardinalities a
 - **Sessions and refresh tokens:**
   - A `sessions` row is one login into one tenant.
   - Each refresh marks the presented `refresh_tokens` row rotated and inserts its replacement. Only SHA-256 digests are stored.
+  - Refresh locks the token and its session with `SELECT … FOR UPDATE OF rt, s`, so concurrent refreshes serialize. The waiter re-reads the row, sees it rotated and revokes the session as reuse.
+  - A session's `expires_at` is absolute (`REFRESH_TOKEN_TTL` from login). Replacement tokens inherit it.
+  - Every authenticated request checks the session, user, membership and tenant in one query (ADR 0004).
+  - `platform_sessions` and `platform_refresh_tokens` apply the same rules without a tenant. Revoking a platform grant revokes the user's platform sessions in the same statement (`grant_revoked`).
   - A partial unique index allows one unrotated token per session, so two concurrent refreshes cannot both succeed.
   - Presenting a rotated token is reuse, and revokes the session.
 - **Membership lifecycle (Phase 3):**

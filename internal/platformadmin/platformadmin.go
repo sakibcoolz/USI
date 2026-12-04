@@ -47,22 +47,29 @@ func Grant(ctx context.Context, ex database.Executor, email, note string) (bool,
 	return n == 1, nil
 }
 
-// Revoke removes platform administration from the user with email. It
-// reports false when the user was not a platform administrator.
+// Revoke removes platform administration from the user with email and
+// revokes the user's live platform sessions. It reports false when the user
+// was not a platform administrator.
 func Revoke(ctx context.Context, ex database.Executor, email string) (bool, error) {
 	userID, err := lookup(ctx, ex, email)
 	if err != nil {
 		return false, err
 	}
-	res, err := ex.ExecContext(ctx, `DELETE FROM platform_admins WHERE user_id = $1`, userID)
+	// One statement, so the grant and its live sessions go together.
+	var revoked bool
+	err = ex.QueryRowContext(ctx, `
+		WITH removed AS (
+			DELETE FROM platform_admins WHERE user_id = $1 RETURNING user_id
+		), ended AS (
+			UPDATE platform_sessions
+			SET revoked_at = now(), revoked_reason = 'grant_revoked'
+			WHERE user_id IN (SELECT user_id FROM removed) AND revoked_at IS NULL
+		)
+		SELECT EXISTS (SELECT 1 FROM removed)`, userID).Scan(&revoked)
 	if err != nil {
 		return false, fmt.Errorf("revoke platform admin: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("revoke platform admin: %w", err)
-	}
-	return n == 1, nil
+	return revoked, nil
 }
 
 func lookup(ctx context.Context, ex database.Executor, email string) (string, error) {

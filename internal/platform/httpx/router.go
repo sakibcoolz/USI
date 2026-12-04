@@ -18,11 +18,14 @@ const (
 	// AccessPublic routes need no authentication (health, login, refresh).
 	AccessPublic Access = iota + 1
 	// AccessPlatformAdmin routes are platform administration, outside any
-	// tenant. The mechanism is designed before the first such route ships.
+	// tenant, for users listed in platform_admins (ADR 0003, ADR 0004).
 	AccessPlatformAdmin
 	// AccessTenantMember routes need an authenticated, active membership in
 	// the token's tenant and the route's declared permission.
 	AccessTenantMember
+	// AccessTenantSession routes need an authenticated, active membership
+	// in the token's tenant but no catalog permission (logout).
+	AccessTenantSession
 )
 
 func (a Access) String() string {
@@ -33,6 +36,8 @@ func (a Access) String() string {
 		return "platform_admin"
 	case AccessTenantMember:
 		return "tenant_member"
+	case AccessTenantSession:
+		return "tenant_session"
 	default:
 		return fmt.Sprintf("Access(%d)", int(a))
 	}
@@ -95,7 +100,7 @@ func (r Route) validate() error {
 		return fmt.Errorf("tenant member route must declare a permission")
 	case r.Access != AccessTenantMember && r.Permission != "":
 		return fmt.Errorf("only tenant member routes declare a permission")
-	case r.Access < AccessPublic || r.Access > AccessTenantMember:
+	case r.Access < AccessPublic || r.Access > AccessTenantSession:
 		return fmt.Errorf("access class is required")
 	}
 	return nil

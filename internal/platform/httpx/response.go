@@ -70,6 +70,10 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 			slog.String("error", err.Error()),
 		)
 	}
+	if pub.Status == http.StatusUnauthorized {
+		// RFC 6750: tell the client which scheme to use.
+		w.Header().Set("WWW-Authenticate", `Bearer realm="usi"`)
+	}
 	writeJSON(w, r, pub.Status, errorEnvelope{Error: pub.Body, Meta: Meta{RequestID: RequestID(r.Context())}})
 }
 
@@ -94,6 +98,9 @@ const (
 	CodeInvalidJSON          = "invalid_json"
 	CodeValidationFailed     = "validation_failed"
 	CodeAuthRequired         = "authentication_required"
+	CodeInvalidCredentials   = "invalid_credentials"
+	CodeTokenExpired         = "token_expired"
+	CodeSessionRevoked       = "session_revoked"
 	CodePermissionDenied     = "permission_denied"
 	CodeResourceNotFound     = "resource_not_found"
 	CodeMethodNotAllowed     = "method_not_allowed"
@@ -147,6 +154,12 @@ func MapError(err error) PublicError {
 		return PublicError{http.StatusNotFound, ErrorBody{Code: CodeResourceNotFound, Message: "The requested resource was not found."}}
 	case errors.Is(err, apperr.ErrConflict):
 		return PublicError{http.StatusConflict, ErrorBody{Code: CodeConflict, Message: "The request conflicts with the current state of the resource."}}
+	case errors.Is(err, apperr.ErrInvalidCredentials):
+		return PublicError{http.StatusUnauthorized, ErrorBody{Code: CodeInvalidCredentials, Message: "The credentials are not valid."}}
+	case errors.Is(err, apperr.ErrTokenExpired):
+		return PublicError{http.StatusUnauthorized, ErrorBody{Code: CodeTokenExpired, Message: "The token has expired."}}
+	case errors.Is(err, apperr.ErrSessionRevoked):
+		return PublicError{http.StatusUnauthorized, ErrorBody{Code: CodeSessionRevoked, Message: "The session is no longer active."}}
 	case errors.Is(err, apperr.ErrUnauthenticated):
 		return PublicError{http.StatusUnauthorized, ErrorBody{Code: CodeAuthRequired, Message: "Authentication is required."}}
 	case errors.Is(err, apperr.ErrPermissionDenied):

@@ -18,10 +18,14 @@ const (
 	MaxPasswordBytes = 72
 )
 
-// Hasher turns a plaintext password into a stored hash. Phase 4 adds
-// verification for login.
+// Hasher turns a plaintext password into a stored hash.
 type Hasher interface {
 	Hash(ctx context.Context, password string) (string, error)
+}
+
+// Comparer checks a plaintext password against a stored hash.
+type Comparer interface {
+	Compare(hash, password string) bool
 }
 
 // BcryptHasher hashes with bcrypt at a fixed cost.
@@ -59,4 +63,14 @@ func ValidatePassword(v *validate.Validator, field, password string) {
 	case !utf8.ValidString(password):
 		v.Add(field, validate.ReasonInvalidFormat)
 	}
+}
+
+// Compare reports whether password matches hash. bcrypt compares in
+// constant time. A password over MaxPasswordBytes never matches, because
+// bcrypt would otherwise ignore its tail.
+func (h *BcryptHasher) Compare(hash, password string) bool {
+	if len(password) > MaxPasswordBytes {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
