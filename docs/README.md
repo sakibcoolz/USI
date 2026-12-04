@@ -1,6 +1,41 @@
-# USI implementation phases
+# USI documentation index
 
-Build a multi-tenant user management API in Go and PostgreSQL. These documents describe planned work. Deliver each implementation phase in a separate pull request, with its tests and evidence for the acceptance criteria. Run integration tests against PostgreSQL wherever database behavior matters.
+USI is a documentation-first multi-tenant user-management API in Go and PostgreSQL. These documents are authoritative for contributors and coding agents.
+
+## Start here
+
+1. [Agent instructions](../AGENTS.md)
+2. [Engineering rules](rules.md)
+3. [Architecture](architecture.md)
+4. [Security](security.md)
+5. [Database design](database.md)
+6. [API standards](api.md)
+7. [Go coding standards](coding-standards.md)
+8. The active implementation phase
+9. [Testing strategy](testing.md)
+10. [Review checklist](review-checklist.md)
+
+## Engineering references
+
+- [Design summary](design.md)
+- [Permission catalog](permissions.md)
+- [Error catalog](error-catalog.md)
+- [Events and audit taxonomy](events.md)
+- [Configuration reference](configuration.md)
+- [Deployment and operations](deployment.md)
+- [Observability](observability.md)
+- [OpenAPI authoring guidelines](openapi-guidelines.md)
+- [Graphify workflow](graphify.md)
+- [AI agent development workflow](agent-workflow.md)
+- [Git workflow](git-workflow.md)
+- [Architecture decisions](decisions.md)
+- [ADR template](adr/0000-template.md)
+- [Glossary](glossary.md)
+- [Contributing guide](../CONTRIBUTING.md)
+
+## Implementation phases
+
+Deliver each phase in a separate pull request with its tests and acceptance evidence. Run integration tests against PostgreSQL wherever database behavior matters.
 
 1. [Architecture and project setup](phase-01-architecture.md)
 2. [Database design, migrations and seeds](phase-02-database.md)
@@ -11,7 +46,12 @@ Build a multi-tenant user management API in Go and PostgreSQL. These documents d
 7. [Audit logging, testing and scale](phase-07-audit-scale.md)
 8. [API documentation and final submission](phase-08-delivery.md)
 
-## Coding references for every phase
+## Contract and navigation policy
 
-- **Swagger/OpenAPI** defines the HTTP contract. When adding or changing an endpoint, specify the request, responses, authentication and required permissions before implementing the handler. Update the specification and verify the handler against it in the same pull request.
-- **Graphify** is the code navigation reference for contributors and coding agents. Generate the initial index during Phase 1 once Go source exists. Before each code change, consult the current index to locate affected handlers, services, repositories, callers and tests. Confirm details in the source and refresh the index after structural changes.
+Swagger/OpenAPI defines the HTTP contract. Add or change request schemas, responses, authentication and required permissions before implementing an endpoint; validate the specification and implementation in the same pull request.
+
+Graphify is the code-navigation reference. Generate the initial index during Phase 1 after Go source exists. Consult it before changes, confirm findings in source and refresh it after structural changes. Graphify never overrides source code, tests or these documents.
+
+## Conflict order
+
+When guidance conflicts, stop implementation and resolve it. The order of authority is: explicit accepted ADR, `rules.md`, security and architecture documents, API and database standards, active phase, then supporting guides. Update affected documents together when a decision changes.
