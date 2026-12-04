@@ -21,6 +21,8 @@ import (
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
+	"github.com/sakibcoolz/USI/internal/platform/migrate"
+	"github.com/sakibcoolz/USI/migrations"
 )
 
 const serviceName = "usi-api"
@@ -121,7 +123,17 @@ func newLogger(w io.Writer, cfg config.Config) *slog.Logger {
 
 // newHandler wires every route and the middleware stack.
 func newHandler(logger *slog.Logger, db *sql.DB) (http.Handler, error) {
-	healthHandler, err := health.NewHandler(health.DefaultCheckTimeout, health.Check{Name: "postgres", Checker: db})
+	// The API never applies migrations itself; usi-migrate does, as a
+	// separate deployment step. Readiness stays 503 until the schema matches
+	// this build.
+	schema, err := migrate.New(db, migrations.FS)
+	if err != nil {
+		return nil, err
+	}
+	healthHandler, err := health.NewHandler(health.DefaultCheckTimeout,
+		health.Check{Name: "postgres", Checker: db},
+		health.Check{Name: "schema", Checker: schema},
+	)
 	if err != nil {
 		return nil, err
 	}
