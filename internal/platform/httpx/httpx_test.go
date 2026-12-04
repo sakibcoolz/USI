@@ -56,6 +56,9 @@ func TestMapError(t *testing.T) {
 		{"not found wrapped", fmt.Errorf("get tenant: %w", apperr.ErrNotFound), 404, "resource_not_found"},
 		{"conflict", apperr.ErrConflict, 409, "conflict"},
 		{"unauthenticated", apperr.ErrUnauthenticated, 401, "authentication_required"},
+		{"invalid credentials", apperr.ErrInvalidCredentials, 401, "invalid_credentials"},
+		{"token expired wrapped", fmt.Errorf("verify: %w", apperr.ErrTokenExpired), 401, "token_expired"},
+		{"session revoked", apperr.ErrSessionRevoked, 401, "session_revoked"},
 		{"permission denied", apperr.ErrPermissionDenied, 403, "permission_denied"},
 		{"unavailable", apperr.ErrUnavailable, 503, "service_unavailable"},
 		{"unknown", errors.New("pq: relation users_secret_idx violated"), 500, "internal_error"},
@@ -197,5 +200,20 @@ func TestAccessLogOmitsSensitiveData(t *testing.T) {
 		if strings.Contains(buf.String(), leak) {
 			t.Errorf("access log contains %q: %s", leak, buf.String())
 		}
+	}
+}
+
+func TestUnauthorizedCarriesChallenge(t *testing.T) {
+	for _, err := range []error{apperr.ErrUnauthenticated, apperr.ErrTokenExpired} {
+		rec := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, err) }),
+			httptest.NewRequest(http.MethodGet, "/", nil))
+		if got := rec.Header().Get("WWW-Authenticate"); got != `Bearer realm="usi"` {
+			t.Fatalf("%v: WWW-Authenticate = %q", err, got)
+		}
+	}
+	rec := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, apperr.ErrPermissionDenied) }),
+		httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := rec.Header().Get("WWW-Authenticate"); got != "" {
+		t.Fatalf("403 carries WWW-Authenticate %q", got)
 	}
 }

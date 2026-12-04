@@ -55,6 +55,11 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-15s}
       BCRYPT_COST: ${BCRYPT_COST:-12}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run `make jwt-key` to add JWT_SIGNING_KEY to .env}
+      JWT_ISSUER: ${JWT_ISSUER:-usi}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-usi-api}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-10m}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:-168h}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
 

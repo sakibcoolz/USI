@@ -23,6 +23,9 @@ type Principal struct {
 	// PlatformAdmin is set for platform principals, whose authority comes
 	// from platform_admins rather than tenant roles (ADR 0003).
 	PlatformAdmin bool
+	// SessionID is the verified session behind the access token: a tenant
+	// session for tenant principals, a platform session otherwise.
+	SessionID string
 
 	permissions map[string]struct{}
 }
@@ -60,6 +63,18 @@ func (p Principal) RequireTenant(permission string) error {
 		return apperr.ErrUnauthenticated
 	}
 	if p.TenantID == "" || p.MembershipID == "" || !p.Has(permission) {
+		return apperr.ErrPermissionDenied
+	}
+	return nil
+}
+
+// RequireTenantSession returns nil for any authenticated tenant member,
+// whatever their permissions. Logout uses it.
+func (p Principal) RequireTenantSession() error {
+	if !p.Authenticated() {
+		return apperr.ErrUnauthenticated
+	}
+	if p.TenantID == "" || p.MembershipID == "" || p.SessionID == "" {
 		return apperr.ErrPermissionDenied
 	}
 	return nil

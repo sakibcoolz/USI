@@ -7,7 +7,7 @@ REDOCLY       := @redocly/cli@2.82.0
 # Local integration database; override for CI or another host.
 USI_TEST_DATABASE_URL ?= postgres://usi:$(shell sed -n 's/^POSTGRES_PASSWORD=//p' .env 2>/dev/null)@localhost:5432/usi?sslmode=disable
 
-.PHONY: help up down logs migrate migrate-status seed fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph
+.PHONY: help up down logs migrate migrate-status seed fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph jwt-key
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -57,6 +57,11 @@ vulncheck: ## Scan dependencies for known vulnerabilities
 	$(GO) run $(GOVULNCHECK) ./...
 
 check: fmt-check vet lint test openapi-lint vulncheck ## Run all checks except integration tests
+
+jwt-key: ## Append a random JWT_SIGNING_KEY to .env unless one is set
+	@test -f .env || { echo ".env not found: cp .env.example .env first"; exit 1; }
+	@if grep -q '^JWT_SIGNING_KEY=.' .env; then echo "JWT_SIGNING_KEY is already set in .env"; \
+	else echo "JWT_SIGNING_KEY=$$(openssl rand -base64 32)" >> .env && echo "added JWT_SIGNING_KEY to .env"; fi
 
 graph: ## Rebuild the Graphify code index (AST only, no API cost)
 	graphify update .

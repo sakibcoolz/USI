@@ -47,3 +47,14 @@ func TestValidationErrorMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthErrorsAreUnauthenticated(t *testing.T) {
+	for _, err := range []error{apperr.ErrInvalidCredentials, apperr.ErrTokenExpired, apperr.ErrSessionRevoked} {
+		if !errors.Is(err, apperr.ErrUnauthenticated) {
+			t.Errorf("%v does not match ErrUnauthenticated", err)
+		}
+	}
+	if errors.Is(apperr.ErrTokenExpired, apperr.ErrSessionRevoked) {
+		t.Fatal("refinements must be distinct")
+	}
+}

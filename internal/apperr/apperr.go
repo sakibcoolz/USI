@@ -8,6 +8,7 @@ package apperr
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -26,6 +27,20 @@ var (
 	ErrPermissionDenied = errors.New("permission denied")
 	// ErrUnavailable means a required dependency cannot serve requests.
 	ErrUnavailable = errors.New("service unavailable")
+)
+
+// Refinements of ErrUnauthenticated. Each matches ErrUnauthenticated through
+// errors.Is, so callers that only care about "not authenticated" still work.
+var (
+	// ErrInvalidCredentials covers a failed login and an access or refresh
+	// token that is malformed, unsigned, wrongly signed or of the wrong type.
+	// Login uses it for every failure so responses do not reveal accounts.
+	ErrInvalidCredentials = fmt.Errorf("%w: invalid credentials", ErrUnauthenticated)
+	// ErrTokenExpired means a token was valid but has expired.
+	ErrTokenExpired = fmt.Errorf("%w: token expired", ErrUnauthenticated)
+	// ErrSessionRevoked means the token's session, or its user, membership
+	// or tenant, is no longer active.
+	ErrSessionRevoked = fmt.Errorf("%w: session revoked", ErrUnauthenticated)
 )
 
 // FieldError describes one invalid public request field. Field names are
