@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -41,6 +41,14 @@ tags:
     description: The organization selected by the caller's access token.
   - name: Members
     description: People in the caller's organization. IDs are membership IDs.
+  - name: Roles
+    description: |
+      Tenant roles and their permission grants. Every organization has one
+      system role (`is_system: true`) that holds every tenant permission and
+      cannot be renamed, regranted or deleted. Changing what a role grants,
+      or who holds it, requires the caller to hold every permission involved.
+  - name: Member roles
+    description: Roles assigned to a member, and the member's effective permissions.
 paths:
   /health/live:
     get:
@@ -235,8 +243,10 @@ paths:
       operationId: createTenant
       summary: Create an organization
       description: |
-        Platform administration. Creates an active tenant. Tenant codes are
-        unique; retrying a create returns 409 once the first attempt succeeded.
+        Platform administration. Creates an active tenant together with its
+        system role (every tenant permission) and its first administrator, in
+        one transaction. Tenant codes are unique; retrying a create returns
+        409 once the first attempt succeeded.
       tags: [Platform tenants]
       security: [{ bearerAuth: [] }]
       x-usi-access: platform_admin
@@ -245,7 +255,7 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/CreateTenantRequest" }
-            example: { code: initech, name: Initech LLC }
+            example: { code: initech, name: Initech LLC, admin: { email: owner@initech.example, password: change-me-at-once } }
       responses:
         "201":
           description: Tenant created.
@@ -525,6 +535,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/LastAdmin" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
     delete:
@@ -533,7 +544,8 @@ paths:
       description: |
         Soft-deletes the membership and revokes its sessions. The global
         identity and its memberships in other organizations are untouched.
-        Removing an already-removed member returns 404.
+        Removing an already-removed member returns 404. The last active
+        holder of the system role cannot be removed (409).
       tags: [Members]
       security: [{ bearerAuth: [] }]
       x-usi-access: tenant_member
@@ -541,6 +553,302 @@ paths:
       responses:
         "204":
           description: Membership removed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/LastAdmin" }
+  /api/v1/permissions:
+    get:
+      operationId: listPermissions
+      summary: List the permission catalog
+      description: Every `resource:action` key a role can grant, ordered by key.
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role_permission:read
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/roles:
+    post:
+      operationId: createRole
+      summary: Create a role
+      description: Creates a role with no grants. Names are unique per organization, ignoring case.
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRoleRequest" }
+            example: { name: Support, description: Reads members }
+      responses:
+        "201":
+          description: Role created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    get:
+      operationId: listRoles
+      summary: List roles
+      description: Live roles, ordered by creation time, then ID.
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role:list
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of roles.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/roles/{role_id}:
+    parameters:
+      - $ref: "#/components/parameters/RoleID"
+    get:
+      operationId: getRole
+      summary: Read a role
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role:read
+      responses:
+        "200":
+          description: The role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateRole
+      summary: Rename or describe a role
+      description: The system role cannot be changed (409).
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateRoleRequest" }
+      responses:
+        "200":
+          description: The updated role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: deleteRole
+      summary: Delete a role
+      description: |
+        Soft-deletes the role and removes it from every member, which takes
+        effect on their next request. Requires holding every permission the
+        role grants. The system role cannot be deleted (409).
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role:delete
+      responses:
+        "204":
+          description: Role deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/roles/{role_id}/permissions:
+    parameters:
+      - $ref: "#/components/parameters/RoleID"
+    get:
+      operationId: listRolePermissions
+      summary: List a role's grants
+      description: Ordered by key.
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role_permission:read
+      responses:
+        "200":
+          description: The role's grants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: grantRolePermission
+      summary: Grant a permission to a role
+      description: |
+        The caller must hold the permission themselves (403 otherwise). A
+        repeated grant returns 409. The system role cannot be changed (409).
+        An unknown key returns 422.
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role_permission:grant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrantPermissionRequest" }
+            example: { permission: user:read }
+      responses:
+        "201":
+          description: Granted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/roles/{role_id}/permissions/{permission_key}:
+    parameters:
+      - $ref: "#/components/parameters/RoleID"
+      - $ref: "#/components/parameters/PermissionKey"
+    delete:
+      operationId: revokeRolePermission
+      summary: Revoke a permission from a role
+      description: |
+        The caller must hold the permission. A permission the role does not
+        grant returns 404. The system role cannot be changed (409).
+      tags: [Roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: role_permission:revoke
+      responses:
+        "204":
+          description: Revoked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/users/{member_id}/roles:
+    parameters:
+      - $ref: "#/components/parameters/MemberID"
+    get:
+      operationId: listMemberRoles
+      summary: List a member's roles
+      description: Live roles assigned to the member, ordered by name.
+      tags: [Member roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user_role:read
+      responses:
+        "200":
+          description: The member's roles.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleArrayResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: assignMemberRole
+      summary: Assign a role to a member
+      description: |
+        The caller must hold every permission the role grants (403
+        otherwise). A role already assigned returns 409. An unknown role or
+        member returns 404.
+      tags: [Member roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user_role:assign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignRoleRequest" }
+      responses:
+        "201":
+          description: Assigned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/users/{member_id}/roles/{role_id}:
+    parameters:
+      - $ref: "#/components/parameters/MemberID"
+      - $ref: "#/components/parameters/RoleID"
+    delete:
+      operationId: revokeMemberRole
+      summary: Revoke a role from a member
+      description: |
+        The caller must hold every permission the role grants. Revoking the
+        system role from its last active holder returns 409. A role the
+        member does not hold returns 404.
+      tags: [Member roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user_role:revoke
+      responses:
+        "204":
+          description: Revoked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/LastAdmin" }
+  /api/v1/users/{member_id}/permissions:
+    parameters:
+      - $ref: "#/components/parameters/MemberID"
+    get:
+      operationId: getMemberPermissions
+      summary: A member's effective permissions
+      description: |
+        The union of the grants of the member's live roles in the caller's
+        organization, sorted. These are the permissions the member's next
+        request carries.
+      tags: [Member roles]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user_role:read
+      responses:
+        "200":
+          description: Effective permissions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EffectivePermissionsResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -570,6 +878,18 @@ components:
       required: true
       description: Tenant ID. Malformed IDs behave like unknown IDs (404).
       schema: { type: string }
+    RoleID:
+      name: role_id
+      in: path
+      required: true
+      description: Role ID in the caller's tenant. Unknown, deleted, malformed and other-tenant IDs all return 404.
+      schema: { type: string }
+    PermissionKey:
+      name: permission_key
+      in: path
+      required: true
+      description: A catalog key such as `user:read`.
+      schema: { type: string, pattern: "^[a-z][a-z_]*:[a-z][a-z_]*$" }
     MemberID:
       name: member_id
       in: path
@@ -757,7 +1077,7 @@ components:
     CreateTenantRequest:
       type: object
       additionalProperties: false
-      required: [code, name]
+      required: [code, name, admin]
       properties:
         code:
           type: string
@@ -765,6 +1085,19 @@ components:
           maxLength: 63
           pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
         name: { type: string, minLength: 1, maxLength: 200 }
+        admin:
+          $ref: "#/components/schemas/InitialAdmin"
+    InitialAdmin:
+      type: object
+      additionalProperties: false
+      description: |
+        The organization's first administrator. The identity is created when
+        the email is new; an existing identity keeps its credentials and the
+        password is ignored. The member receives the system role.
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 12, writeOnly: true, description: 12 characters to 72 bytes. }
     UpdateTenantRequest:
       type: object
       additionalProperties: false
@@ -845,6 +1178,101 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Member" }
         meta: { $ref: "#/components/schemas/PageMeta" }
+    Role:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, is_system, created_at, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/ID" }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+        is_system: { type: boolean, description: The built-in administrator role. Read-only. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    CreateRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+    UpdateRoleRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+    RoleResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/Role" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    RoleListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    RoleArrayResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    Permission:
+      type: object
+      additionalProperties: false
+      required: [key, description]
+      properties:
+        key: { type: string, pattern: "^[a-z][a-z_]*:[a-z][a-z_]*$" }
+        description: { type: string }
+    PermissionResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/Permission" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    PermissionListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Permission" } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    GrantPermissionRequest:
+      type: object
+      additionalProperties: false
+      required: [permission]
+      properties:
+        permission: { type: string, description: A catalog key such as `user:read`. }
+    AssignRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [role_id]
+      properties:
+        role_id: { $ref: "#/components/schemas/ID" }
+    EffectivePermissions:
+      type: object
+      additionalProperties: false
+      required: [member_id, permissions]
+      properties:
+        member_id: { $ref: "#/components/schemas/ID" }
+        permissions:
+          type: array
+          items: { type: string }
+    EffectivePermissionsResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/EffectivePermissions" }
+        meta: { $ref: "#/components/schemas/Meta" }
     HealthStatus:
       type: object
       additionalProperties: false
@@ -934,6 +1362,17 @@ components:
             meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
     Conflict:
       description: Uniqueness or state-transition conflict.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: conflict, message: The request conflicts with the current state of the resource. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    LastAdmin:
+      description: |
+        Conflict. Either the state does not allow the change, or the change
+        would leave the organization without an active holder of the system
+        role.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }

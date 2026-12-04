@@ -47,7 +47,8 @@ type ListFilter struct {
 // NormalizeEmail returns the canonical stored form of an email address.
 func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
-func validateEmail(v *validate.Validator, field, email string) {
+// ValidateEmail records failures for a normalized email on field.
+func ValidateEmail(v *validate.Validator, field, email string) {
 	switch {
 	case email == "":
 		v.Add(field, validate.ReasonRequired)
@@ -72,7 +73,7 @@ func (in CreateInput) normalized() CreateInput {
 
 func (in CreateInput) validate() error {
 	var v validate.Validator
-	validateEmail(&v, "email", in.Email)
+	ValidateEmail(&v, "email", in.Email)
 	auth.ValidatePassword(&v, "password", in.Password)
 	validateStatus(&v, in.Status)
 	return v.Err()

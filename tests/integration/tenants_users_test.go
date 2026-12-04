@@ -56,7 +56,7 @@ func newAPI(t *testing.T, db *sql.DB) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{})
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,10 +279,17 @@ func TestDuplicateRequests(t *testing.T) {
 	a.mustCall(http.StatusConflict, "alice@acme", http.MethodPost, "/api/v1/users",
 		map[string]any{"email": "bob@example.com", "password": "whatever-password"})
 
-	tenantBody := map[string]any{"code": "initech", "name": "Initech"}
+	tenantBody := newTenantBody("initech", "Initech")
 	a.mustCall(http.StatusCreated, "ops", http.MethodPost, "/api/v1/platform/tenants", tenantBody)
 	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", tenantBody)
-	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", map[string]any{"code": "acme", "name": "Other"})
+	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", newTenantBody("acme", "Other"))
+}
+
+// newTenantBody is a platform tenant-creation body with a first
+// administrator (ADR 0005).
+func newTenantBody(code, name string) map[string]any {
+	return map[string]any{"code": code, "name": name,
+		"admin": map[string]any{"email": "root@" + code + ".example", "password": "bootstrap-password"}}
 }
 
 func TestInvalidStatus(t *testing.T) {
@@ -543,12 +550,12 @@ func TestCurrentTenant(t *testing.T) {
 func TestPlatformTenantLifecycle(t *testing.T) {
 	a := newAPI(t, seededDB(t))
 	created := decode[tenantDTO](t, a.mustCall(http.StatusCreated, "ops", http.MethodPost, "/api/v1/platform/tenants",
-		map[string]any{"code": "initech", "name": "Initech"}).Data)
+		newTenantBody("initech", "Initech")).Data)
 	if created.Status != "active" {
 		t.Fatalf("created tenant = %+v", created)
 	}
 	a.mustCall(http.StatusUnprocessableEntity, "ops", http.MethodPost, "/api/v1/platform/tenants",
-		map[string]any{"code": "Bad Code", "name": "Bad"})
+		newTenantBody("Bad Code", "Bad"))
 
 	base := "/api/v1/platform/tenants/" + tenantAcme
 	renamed := decode[tenantDTO](t, a.mustCall(http.StatusOK, "ops", http.MethodPatch, base, map[string]any{"name": "Acme Holdings"}).Data)

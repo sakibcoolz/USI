@@ -41,6 +41,7 @@ type fakeStore struct {
 	listRows    []Member
 	deleted     map[string]bool
 	revoked     []string
+	lastAdmin   map[string]bool // membership IDs the guard refuses
 }
 
 func newFakeStore() *fakeStore {
@@ -98,6 +99,14 @@ func (f *fakeStore) SoftDelete(_ context.Context, _ database.Executor, tenantID,
 	}
 	f.deleted[id] = true
 	f.calls = append(f.calls, "delete:"+tenantID)
+	return nil
+}
+
+func (f *fakeStore) GuardLastAdmin(_ context.Context, _ database.Executor, tenantID, id string) error {
+	f.calls = append(f.calls, "guard:"+id+":"+tenantID)
+	if f.lastAdmin[id] {
+		return apperr.ErrConflict
+	}
 	return nil
 }
 
@@ -345,5 +354,32 @@ func TestListValidatesFilter(t *testing.T) {
 	_, _, err := svc.List(context.Background(), admin(all...), ListFilter{Status: "deleted"}, pagination.Params{Limit: 20})
 	if !errors.Is(err, apperr.ErrValidation) {
 		t.Fatalf("List() error = %v, want validation error", err)
+	}
+}
+
+func TestLastAdminCannotBeRemovedOrDeactivated(t *testing.T) {
+	ctx := context.Background()
+	p := admin("user:delete", "user:update")
+
+	svc, store, _, _ := newTestService(t)
+	store.lastAdmin = map[string]bool{memberID: true}
+	if err := svc.Remove(ctx, p, memberID); !errors.Is(err, apperr.ErrConflict) {
+		t.Fatalf("Remove(last admin) = %v, want ErrConflict", err)
+	}
+	if store.deleted[memberID] || len(store.revoked) != 0 {
+		t.Fatal("refused removal changed state")
+	}
+	if _, err := svc.UpdateStatus(ctx, p, memberID, StatusInactive); !errors.Is(err, apperr.ErrConflict) {
+		t.Fatalf("UpdateStatus(last admin, inactive) = %v, want ErrConflict", err)
+	}
+	// Reactivating never needs the guard.
+	store.calls = nil
+	if _, err := svc.UpdateStatus(ctx, p, memberID, StatusActive); err != nil {
+		t.Fatalf("UpdateStatus(active) = %v", err)
+	}
+	for _, c := range store.calls {
+		if strings.HasPrefix(c, "guard:") {
+			t.Fatal("activation consulted the last-admin guard")
+		}
 	}
 }

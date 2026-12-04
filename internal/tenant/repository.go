@@ -9,6 +9,8 @@ import (
 	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
+	"github.com/sakibcoolz/USI/internal/rbac"
+	"github.com/sakibcoolz/USI/internal/user"
 )
 
 // Repository runs tenant SQL. It is stateless; every method receives the
@@ -131,4 +133,31 @@ func (Repository) RevokeSessions(ctx context.Context, ex database.Executor, tena
 		return fmt.Errorf("tenant: revoke sessions: %w", err)
 	}
 	return nil
+}
+
+// CreateMembership adds an active membership for a bootstrap administrator.
+func (Repository) CreateMembership(ctx context.Context, ex database.Executor, tenantID, userID string) (string, error) {
+	m, err := user.Repository{}.CreateMembership(ctx, ex, tenantID, userID, user.StatusActive)
+	return m.ID, err
+}
+
+// FindIdentity delegates to user.Repository.
+func (Repository) FindIdentity(ctx context.Context, ex database.Executor, email string) (string, bool, error) {
+	return user.Repository{}.FindIdentity(ctx, ex, email)
+}
+
+// CreateIdentity delegates to user.Repository.
+func (Repository) CreateIdentity(ctx context.Context, ex database.Executor, email, passwordHash string) (string, bool, error) {
+	return user.Repository{}.CreateIdentity(ctx, ex, email, passwordHash)
+}
+
+// CreateSystemRole creates the tenant's system role with every permission.
+func (Repository) CreateSystemRole(ctx context.Context, ex database.Executor, tenantID string) (string, error) {
+	r, err := rbac.Repository{}.CreateSystemRole(ctx, ex, tenantID)
+	return r.ID, err
+}
+
+// AssignRole assigns a role to a membership.
+func (Repository) AssignRole(ctx context.Context, ex database.Executor, tenantID, membershipID, roleID string) error {
+	return rbac.Repository{}.Assign(ctx, ex, tenantID, membershipID, roleID)
 }

@@ -1,6 +1,6 @@
 # Entity-relationship diagram
 
-This is the schema as of migration `0006`. Source of truth: `migrations/*.sql`.
+This is the schema as of migration `0007`. Source of truth: `migrations/*.sql`.
 
 ```mermaid
 erDiagram
@@ -54,6 +54,7 @@ erDiagram
         uuid tenant_id FK "UK (tenant_id, id)"
         text name "UK (tenant_id, lower(name)) where live"
         text description
+        boolean is_system "one per tenant; never deleted"
         timestamptz deleted_at "soft delete"
     }
     permissions {
@@ -146,6 +147,7 @@ erDiagram
 Rules a foreign key cannot express are enforced by services:
 - A session's membership, user and tenant must be active at login and refresh.
 - Soft-deleted roles and memberships grant nothing.
+- A tenant's system role grants every permission and keeps at least one active holder (ADR 0005).
 
 ## Index map
 
@@ -156,6 +158,7 @@ Rules a foreign key cannot express are enforced by services:
 | `tenant_users_user_id_idx (user_id)` | All tenants of one user |
 | `roles_tenant_name_key (tenant_id, lower(name)) WHERE deleted_at IS NULL` | Role-name uniqueness and lookup |
 | `roles_tenant_list_idx (tenant_id, deleted_at, created_at, id)` | Paginated role list |
+| `roles_one_system_per_tenant (tenant_id) WHERE is_system` | One system role per tenant; last-administrator lock |
 | `user_roles_pkey (tenant_id, tenant_user_id, role_id)` | Roles of a membership |
 | `user_roles_role_idx (tenant_id, role_id)` | Members holding a role |
 | `role_permissions_pkey (tenant_id, role_id, permission_id)` | Permissions of a role |
