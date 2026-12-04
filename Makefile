@@ -1,0 +1,53 @@
+# Developer commands. Every target is also run in CI (.github/workflows/ci.yml).
+
+GO            ?= go
+STATICCHECK   := honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK   := golang.org/x/vuln/cmd/govulncheck@v1.10.0
+REDOCLY       := @redocly/cli@2.82.0
+# Local integration database; override for CI or another host.
+USI_TEST_DATABASE_URL ?= postgres://usi:$(shell sed -n 's/^POSTGRES_PASSWORD=//p' .env 2>/dev/null)@localhost:5432/usi?sslmode=disable
+
+.PHONY: help up down logs fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+
+up: ## Start PostgreSQL and the API with Docker Compose
+	docker compose up --build -d
+
+down: ## Stop the Compose stack (keeps the database volume)
+	docker compose down
+
+logs: ## Follow API logs
+	docker compose logs -f api
+
+fmt: ## Format Go code
+	gofmt -w cmd internal tests
+
+fmt-check: ## Fail if Go code is not formatted
+	@out=$$(gofmt -l cmd internal tests); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+vet: ## Run go vet, including integration-tagged files
+	$(GO) vet ./...
+	$(GO) vet -tags=integration ./...
+
+lint: ## Run staticcheck
+	$(GO) run $(STATICCHECK) ./...
+
+test: ## Run unit tests with the race detector
+	$(GO) test -race -count=1 ./...
+
+test-integration: ## Run PostgreSQL integration tests (needs `make up` or USI_TEST_DATABASE_URL)
+	@echo "go test -tags=integration ./tests/integration/... (database URL hidden)"
+	@USI_TEST_DATABASE_URL='$(USI_TEST_DATABASE_URL)' $(GO) test -race -count=1 -tags=integration ./tests/integration/...
+
+openapi-lint: ## Validate api/openapi.yaml
+	npx --yes $(REDOCLY) lint api/openapi.yaml
+
+vulncheck: ## Scan dependencies for known vulnerabilities
+	$(GO) run $(GOVULNCHECK) ./...
+
+check: fmt-check vet lint test openapi-lint vulncheck ## Run all checks except integration tests
+
+graph: ## Rebuild the Graphify code index (AST only, no API cost)
+	graphify update .

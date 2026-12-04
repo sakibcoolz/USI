@@ -1,0 +1,312 @@
+openapi: 3.1.0
+info:
+  title: USI - Multi-Tenant User Management API
+  version: 0.1.0
+  description: |
+    Multi-tenant user management API. Tenant context comes only from the
+    verified access token; tenant identifiers in paths, queries, headers or
+    bodies are never trusted for protected operations.
+
+    Every operation declares an access class in `x-usi-access`:
+
+    - `public`: no authentication (health, login, refresh).
+    - `platform_admin`: platform administration outside any tenant.
+    - `tenant_member`: an active membership in the token's tenant plus the
+      permission named in `x-usi-permission`.
+
+    Health endpoints live outside the versioned base path `/api/v1`.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: http://localhost:8080
+    description: Local Docker Compose
+tags:
+  - name: Health
+    description: Liveness and readiness probes.
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      summary: Report that the process is alive
+      description: Does not check dependencies. Use for container liveness probes.
+      tags: [Health]
+      security: []
+      x-usi-access: public
+      responses:
+        "200":
+          description: The process is serving HTTP.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                data: { status: ok }
+                meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /health/ready:
+    get:
+      operationId: getReadiness
+      summary: Report whether the service can serve traffic
+      description: |
+        Checks PostgreSQL connectivity within a bounded timeout. Returns 503
+        when any dependency is unavailable; the failing dependency is logged
+        server-side and not disclosed in the response.
+      tags: [Health]
+      security: []
+      x-usi-access: public
+      responses:
+        "200":
+          description: All dependencies are ready.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                data: { status: ready }
+                meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token bound to one tenant and session (Phase 4).
+  headers:
+    RequestID:
+      description: |
+        Request correlation ID. A client may send `X-Request-ID` of up to 64
+        characters from `[A-Za-z0-9._-]`; otherwise the server generates one.
+        Always equals `meta.request_id`.
+      schema:
+        type: string
+        maxLength: 64
+        pattern: "^[A-Za-z0-9._-]+$"
+  parameters:
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      description: Number of items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from `meta.next_cursor` of the previous page.
+      schema:
+        type: string
+        maxLength: 512
+  schemas:
+    ID:
+      type: string
+      format: uuid
+      description: Opaque resource identifier.
+      examples: ["0193a4b0-6c1e-7a52-9d3f-2b8e4c1a0f11"]
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339 timestamp in UTC.
+      examples: ["2026-12-04T10:15:30Z"]
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id:
+          type: string
+          description: Matches the `X-Request-ID` response header and server logs.
+    PageMeta:
+      type: object
+      additionalProperties: false
+      required: [request_id, page_size, next_cursor]
+      properties:
+        request_id:
+          type: string
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        next_cursor:
+          type: ["string", "null"]
+          description: Cursor for the next page, or null on the last page.
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          description: Public request field name.
+        reason:
+          type: string
+          enum: [required, too_long, too_short, invalid_format, invalid_value, out_of_range]
+    ErrorCode:
+      type: string
+      description: Stable machine-readable code. See docs/error-catalog.md.
+      enum:
+        - invalid_json
+        - validation_failed
+        - authentication_required
+        - invalid_credentials
+        - token_expired
+        - session_revoked
+        - permission_denied
+        - resource_not_found
+        - method_not_allowed
+        - conflict
+        - payload_too_large
+        - unsupported_media_type
+        - rate_limited
+        - internal_error
+        - service_unavailable
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: Safe, human-readable message.
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error, meta]
+      properties:
+        error:
+          $ref: "#/components/schemas/Error"
+        meta:
+          $ref: "#/components/schemas/Meta"
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready]
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          $ref: "#/components/schemas/HealthStatus"
+        meta:
+          $ref: "#/components/schemas/Meta"
+  responses:
+    InvalidJSON:
+      description: The body is not a single valid JSON object or has unknown fields.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: invalid_json, message: The request body is not valid JSON. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    ValidationFailed:
+      description: One or more fields are invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error:
+              code: validation_failed
+              message: The request is invalid.
+              details: [{ field: email, reason: invalid_format }]
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    Unauthorized:
+      description: Authentication is missing, invalid or expired.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: authentication_required, message: Authentication is required. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    Forbidden:
+      description: Authenticated, but the principal lacks the required permission.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: permission_denied, message: You do not have permission to perform this action. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    NotFound:
+      description: The resource does not exist or belongs to another tenant. Both cases are indistinguishable.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: resource_not_found, message: The requested resource was not found. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    MethodNotAllowed:
+      description: The path exists but does not support this method. The `Allow` header lists supported methods.
+      headers:
+        Allow:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: method_not_allowed, message: The method is not allowed for this resource. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    Conflict:
+      description: Uniqueness or state-transition conflict.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: conflict, message: The request conflicts with the current state of the resource. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    PayloadTooLarge:
+      description: The request body exceeds the size limit.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: payload_too_large, message: The request body is too large. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: unsupported_media_type, message: Content-Type must be application/json. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    InternalError:
+      description: Unexpected server failure. Details are logged server-side only.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: internal_error, message: An unexpected error occurred. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    ServiceUnavailable:
+      description: A required dependency is unavailable.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: service_unavailable, message: The service is temporarily unavailable. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }

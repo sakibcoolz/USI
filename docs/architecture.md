@@ -22,7 +22,10 @@ Domain modules are organized around tenants, users, memberships, authentication,
 ```text
 cmd/api/                  application entry point and dependency wiring
 internal/config/          validated environment configuration
-internal/platform/        database, logging, HTTP and observability adapters
+internal/apperr/          transport-independent error classes
+internal/validate/        field validation collector
+internal/pagination/      bounded keyset pagination and cursors
+internal/platform/        database, HTTP (envelope, middleware, routes) and health adapters
 internal/tenant/          tenant domain, service and repository
 internal/user/            identity and membership behavior
 internal/auth/            password, JWT and refresh-session behavior

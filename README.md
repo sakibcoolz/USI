@@ -17,7 +17,32 @@ Development is documentation-first and proceeds through eight pull-request phase
 
 ## Development status
 
-Architecture and implementation documentation are being established. Application code begins in Phase 1. Commands for build, local startup, migrations and tests will be added as their implementation is introduced; do not invent commands that do not yet exist.
+Phase 1 is in place: the service skeleton, configuration, error envelope, request IDs, pagination primitives, health endpoints, Docker Compose and CI. Migration and seed commands arrive in Phase 2. Do not invent commands that do not yet exist.
+
+## Quick start
+
+You need Docker with Compose v2. Go 1.27.4 and Node.js 22 are needed only to run checks outside containers.
+
+```sh
+cp .env.example .env          # then change POSTGRES_PASSWORD
+docker compose up --build -d  # or: make up
+
+curl localhost:8080/health/live    # 200 {"data":{"status":"ok"},...}
+curl localhost:8080/health/ready   # 200 when PostgreSQL is reachable, otherwise 503
+```
+
+Stop the stack with `make down`.
+
+## Checks
+
+| Command | What it runs |
+|---|---|
+| `make test` | Unit tests with the race detector |
+| `make test-integration` | PostgreSQL integration tests against the Compose database, or `USI_TEST_DATABASE_URL` |
+| `make check` | gofmt, go vet, staticcheck, unit tests, OpenAPI lint and govulncheck |
+| `make graph` | Rebuild the Graphify code index |
+
+CI runs all of these, plus a container build and a gitleaks secret scan (`.github/workflows/ci.yml`).
 
 ## Delivery phases
 
