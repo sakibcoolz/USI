@@ -5,7 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
+	"github.com/sakibcoolz/USI/internal/principal"
 )
 
 func ok(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
@@ -47,6 +49,46 @@ func TestRouterDispatch(t *testing.T) {
 			}
 			if tt.wantAllow != "" && rec.Header().Get("Allow") != tt.wantAllow {
 				t.Fatalf("Allow = %q, want %q", rec.Header().Get("Allow"), tt.wantAllow)
+			}
+		})
+	}
+}
+
+func TestRouterAuthenticator(t *testing.T) {
+	var seen principal.Principal
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = principal.FromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	build := func(auth httpx.Authenticator) http.Handler {
+		rt := &httpx.Router{Authenticate: auth}
+		rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/members", Access: httpx.AccessTenantMember, Permission: "user:list", Handler: h})
+		rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/open", Access: httpx.AccessPublic, Handler: h})
+		return rt.Handler()
+	}
+
+	tests := []struct {
+		name       string
+		auth       httpx.Authenticator
+		path       string
+		wantStatus int
+	}{
+		{name: "anonymous principal", auth: func(*http.Request) (principal.Principal, error) { return principal.Principal{}, nil }, path: "/members", wantStatus: 401},
+		{name: "authenticator error", auth: func(*http.Request) (principal.Principal, error) {
+			return principal.Principal{}, apperr.ErrUnauthenticated
+		}, path: "/members", wantStatus: 401},
+		{name: "authenticated", auth: func(*http.Request) (principal.Principal, error) { return principal.ForTenant("u", "t", "m"), nil }, path: "/members", wantStatus: 200},
+		{name: "public route skips authenticator", auth: func(*http.Request) (principal.Principal, error) { panic("must not be called") }, path: "/open", wantStatus: 200},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen = principal.Principal{}
+			rec := serve(build(tt.auth), httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if tt.name == "authenticated" && seen.TenantID != "t" {
+				t.Fatalf("handler saw principal %+v", seen)
 			}
 		})
 	}

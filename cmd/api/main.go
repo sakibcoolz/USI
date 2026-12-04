@@ -17,11 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/config"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/platform/migrate"
+	"github.com/sakibcoolz/USI/internal/tenant"
+	"github.com/sakibcoolz/USI/internal/user"
 	"github.com/sakibcoolz/USI/migrations"
 )
 
@@ -67,7 +70,7 @@ func run(ctx context.Context, lookup config.LookupFunc, logOut io.Writer, ready 
 	}
 	defer db.Close()
 
-	handler, err := newHandler(logger, db)
+	handler, err := newHandler(logger, db, cfg)
 	if err != nil {
 		return err
 	}
@@ -121,8 +124,8 @@ func newLogger(w io.Writer, cfg config.Config) *slog.Logger {
 	)
 }
 
-// newHandler wires every route and the middleware stack.
-func newHandler(logger *slog.Logger, db *sql.DB) (http.Handler, error) {
+// newHandler wires every dependency, route and the middleware stack.
+func newHandler(logger *slog.Logger, db *sql.DB, cfg config.Config) (http.Handler, error) {
 	// The API never applies migrations itself; usi-migrate does, as a
 	// separate deployment step. Readiness stays 503 until the schema matches
 	// this build.
@@ -138,8 +141,28 @@ func newHandler(logger *slog.Logger, db *sql.DB) (http.Handler, error) {
 		return nil, err
 	}
 
+	pool := database.SQLPool{DB: db}
+	hasher, err := auth.NewBcryptHasher(cfg.BcryptCost)
+	if err != nil {
+		return nil, err
+	}
+	tenants, err := tenant.NewService(pool, tenant.Repository{})
+	if err != nil {
+		return nil, err
+	}
+	users, err := user.NewService(pool, user.Repository{}, hasher)
+	if err != nil {
+		return nil, err
+	}
+
+	// Authenticate stays nil until Phase 4 issues tokens: every non-public
+	// route answers 401.
 	rt := &httpx.Router{}
-	registerRoutes(rt, healthHandler)
+	registerRoutes(rt, handlers{
+		health:  healthHandler,
+		tenants: tenant.NewHandler(tenants),
+		users:   user.NewHandler(users),
+	})
 
 	return httpx.Chain(rt.Handler(),
 		httpx.WithRequestID(logger),
@@ -148,10 +171,18 @@ func newHandler(logger *slog.Logger, db *sql.DB) (http.Handler, error) {
 	), nil
 }
 
+type handlers struct {
+	health  *health.Handler
+	tenants *tenant.Handler
+	users   *user.Handler
+}
+
 // registerRoutes declares every operation with its access class and, for
 // tenant routes, its required permission. Keep in sync with api/openapi.yaml;
 // TestRoutesMatchOpenAPI enforces it.
-func registerRoutes(rt *httpx.Router, h *health.Handler) {
-	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/live", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.Live)})
-	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/ready", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.Ready)})
+func registerRoutes(rt *httpx.Router, h handlers) {
+	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/live", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.health.Live)})
+	rt.Handle(httpx.Route{Method: http.MethodGet, Path: "/health/ready", Access: httpx.AccessPublic, Handler: http.HandlerFunc(h.health.Ready)})
+	h.tenants.Routes(rt)
+	h.users.Routes(rt)
 }

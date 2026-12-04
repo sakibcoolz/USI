@@ -11,6 +11,8 @@ import (
 
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
+	"github.com/sakibcoolz/USI/internal/tenant"
+	"github.com/sakibcoolz/USI/internal/user"
 )
 
 type openAPIOperation struct {
@@ -21,10 +23,19 @@ type openAPIOperation struct {
 	Responses   map[string]any `yaml:"responses"`
 }
 
-type openAPIDoc struct {
-	OpenAPI string                                 `yaml:"openapi"`
-	Paths   map[string]map[string]openAPIOperation `yaml:"paths"`
+type rawDoc struct {
+	OpenAPI string                          `yaml:"openapi"`
+	Paths   map[string]map[string]yaml.Node `yaml:"paths"`
 }
+
+// openAPIDoc holds operations by path and lower-case method. Path-level keys
+// such as `parameters` are skipped.
+type openAPIDoc struct {
+	OpenAPI string
+	Paths   map[string]map[string]openAPIOperation
+}
+
+var httpMethods = []string{"get", "post", "put", "patch", "delete"}
 
 func loadSpec(t *testing.T) openAPIDoc {
 	t.Helper()
@@ -32,9 +43,23 @@ func loadSpec(t *testing.T) openAPIDoc {
 	if err != nil {
 		t.Fatalf("read spec: %v", err)
 	}
-	var doc openAPIDoc
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	var rd rawDoc
+	if err := yaml.Unmarshal(raw, &rd); err != nil {
 		t.Fatalf("parse spec: %v", err)
+	}
+	doc := openAPIDoc{OpenAPI: rd.OpenAPI, Paths: map[string]map[string]openAPIOperation{}}
+	for path, item := range rd.Paths {
+		doc.Paths[path] = map[string]openAPIOperation{}
+		for key, node := range item {
+			if !slices.Contains(httpMethods, key) {
+				continue
+			}
+			var op openAPIOperation
+			if err := node.Decode(&op); err != nil {
+				t.Fatalf("parse %s %s: %v", key, path, err)
+			}
+			doc.Paths[path][key] = op
+		}
 	}
 	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
 		t.Fatalf("openapi = %q, want 3.1.x", doc.OpenAPI)
@@ -49,7 +74,7 @@ func registeredRoutes(t *testing.T) []httpx.Route {
 		t.Fatal(err)
 	}
 	rt := &httpx.Router{}
-	registerRoutes(rt, h)
+	registerRoutes(rt, handlers{health: h, tenants: tenant.NewHandler(nil), users: user.NewHandler(nil)})
 	return rt.Routes()
 }
 
@@ -91,12 +116,8 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 		}
 	}
 
-	httpMethods := []string{"get", "post", "put", "patch", "delete"}
 	for path, item := range doc.Paths {
 		for method := range item {
-			if !slices.Contains(httpMethods, method) {
-				continue
-			}
 			if !implemented[method+" "+path] {
 				t.Errorf("%s %s is documented but not implemented", strings.ToUpper(method), path)
 			}
