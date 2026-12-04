@@ -49,7 +49,7 @@ Do not expose SQL, stack traces, token details or internal object names.
 - `201`: resource created.
 - `204`: successful operation with no body.
 - `400`: malformed input.
-- `401`: missing or invalid authentication.
+- `401`: missing, invalid or expired authentication, or a revoked session (see Authentication).
 - `403`: authenticated but not permitted.
 - `404`: unknown resource or cross-tenant identifier.
 - `405`: the path exists but does not support the method.
@@ -72,6 +72,25 @@ Every response carries an `X-Request-ID` header equal to `meta.request_id`. A cl
 ## Pagination and filtering
 
 Use bounded cursor pagination for large collections. Default page size is 20 and maximum is 100 unless documented otherwise. Query parameters are `page_size` and `cursor`; an out-of-range `page_size` or a malformed `cursor` returns `422 validation_failed`. Cursors are opaque to clients. Internally they encode the `(created_at, id)` key of the last returned row, and repositories order by `created_at, id` and fetch one extra row to detect the next page (`internal/pagination`). Ordering must be deterministic with a unique tie-breaker. Filters are allow-listed, typed and tenant scoped. Counts must use the same predicates as data queries.
+
+## Authentication
+
+Contract: `api/openapi.yaml`. Design: [ADR 0004](adr/0004-access-tokens-and-sessions.md).
+
+- **Tenant login:** `POST /api/v1/auth/login` takes `tenant_code`, `email` and `password`, and returns `token_type` (`Bearer`), `access_token`, `expires_in`, `refresh_token`, `refresh_token_expires_at`, `session_id`, `user_id`, `tenant_id` and `membership_id`. Every login failure is `401 invalid_credentials`.
+- **Refresh:** `POST /api/v1/auth/refresh` takes only `refresh_token`. It returns a new pair for the same session and tenant, and consumes the presented token.
+  - Presenting a consumed token revokes the session (`401 session_revoked`). Do not refresh one token in parallel.
+  - An expired refresh token returns `401 token_expired`.
+- **Logout:** `POST /api/v1/auth/logout` (`tenant_session`) revokes the current session and returns `204`.
+- **Platform endpoints:** `/api/v1/platform/auth/login`, `refresh` and `logout` work the same way for platform administrators. They take no `tenant_code` and return no `tenant_id` or `membership_id`.
+- **Using the access token:** send it as `Authorization: Bearer <access_token>`, never in the URL. Each request re-checks the session.
+- **401 responses** carry `WWW-Authenticate: Bearer realm="usi"`. The code is one of:
+  - `authentication_required`: no header;
+  - `invalid_credentials`: a bad header or token;
+  - `token_expired`;
+  - `session_revoked`: the session or its user, membership, tenant or grant is no longer active.
+- **Token type mismatch:** a tenant token on a platform route, or a platform token on a tenant route, returns `403 permission_denied`.
+- **Caching:** token responses carry `Cache-Control: no-store`.
 
 ## Tenants and members
 
