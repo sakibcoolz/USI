@@ -21,6 +21,11 @@ func TestRunRejectsBadUsage(t *testing.T) {
 		{name: "no command", args: nil, want: "usage"},
 		{name: "two commands", args: []string{"up", "seed"}, want: "usage"},
 		{name: "unknown command", args: []string{"down"}, want: `unknown command "down"`},
+		{name: "platform-admin without action", args: []string{"platform-admin"}, want: "usage"},
+		{name: "platform-admin without email", args: []string{"platform-admin", "grant"}, want: "usage"},
+		{name: "platform-admin unknown action", args: []string{"platform-admin", "promote", "a@example.com"}, want: `unknown platform-admin action "promote"`},
+		{name: "grant with extra argument", args: []string{"platform-admin", "grant", "a@example.com", "note", "extra"}, want: "usage"},
+		{name: "revoke with note", args: []string{"platform-admin", "revoke", "a@example.com", "note"}, want: "usage"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
