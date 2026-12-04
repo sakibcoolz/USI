@@ -11,6 +11,7 @@
 --
 --   tenant acme   (active)    alice: admin          bob:   viewer
 --   tenant globex (active)    alice: auditor        carol: member_manager
+--   platform administrator    ops (no tenant memberships)
 --
 -- alice is the shared user. The two tenants' roles grant non-overlapping
 -- permission sets: acme roles cover tenant, role and grant management;
@@ -24,7 +25,12 @@ ON CONFLICT DO NOTHING;
 INSERT INTO users (id, email, password_hash) VALUES
     ('20000000-0000-7000-8000-000000000001', 'alice@example.com', '$2a$12$PmNJTZv9AorSqNnyhCdB7OgWUs/CrzLxBVtY7EnhOr30XrbjS06y2'),
     ('20000000-0000-7000-8000-000000000002', 'bob@example.com',   '$2a$12$PmNJTZv9AorSqNnyhCdB7OgWUs/CrzLxBVtY7EnhOr30XrbjS06y2'),
-    ('20000000-0000-7000-8000-000000000003', 'carol@example.com', '$2a$12$PmNJTZv9AorSqNnyhCdB7OgWUs/CrzLxBVtY7EnhOr30XrbjS06y2')
+    ('20000000-0000-7000-8000-000000000003', 'carol@example.com', '$2a$12$PmNJTZv9AorSqNnyhCdB7OgWUs/CrzLxBVtY7EnhOr30XrbjS06y2'),
+    ('20000000-0000-7000-8000-000000000004', 'ops@example.com',   '$2a$12$PmNJTZv9AorSqNnyhCdB7OgWUs/CrzLxBVtY7EnhOr30XrbjS06y2')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO platform_admins (user_id, note) VALUES
+    ('20000000-0000-7000-8000-000000000004', 'development fixture')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tenant_users (id, tenant_id, user_id) VALUES

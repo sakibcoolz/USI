@@ -12,6 +12,7 @@ Configuration is supplied through environment variables or an approved secret ma
 | `DB_CONN_MAX_LIFETIME` | connection recycling period, a Go duration | `30m` | No | Phase 1 |
 | `LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` | No | Phase 1 |
 | `SHUTDOWN_TIMEOUT` | graceful shutdown budget, a Go duration | `15s` | No | Phase 1 |
+| `BCRYPT_COST` | bcrypt work factor for passwords, 4 to 15; at least 12 in `staging` and `production` | `12` | No | Phase 3 |
 | `JWT_ISSUER` | expected token issuer | | No | Phase 4 |
 | `JWT_AUDIENCE` | expected token audience | | No | Phase 4 |
 | `JWT_SIGNING_KEY` or key source | token signing material | | Yes | Phase 4 |

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -24,6 +24,12 @@ servers:
 tags:
   - name: Health
     description: Liveness and readiness probes.
+  - name: Platform tenants
+    description: Organization lifecycle. Platform administrators only.
+  - name: Current tenant
+    description: The organization selected by the caller's access token.
+  - name: Members
+    description: People in the caller's organization. IDs are membership IDs.
 paths:
   /health/live:
     get:
@@ -76,6 +82,320 @@ paths:
           $ref: "#/components/responses/MethodNotAllowed"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/platform/tenants:
+    post:
+      operationId: createTenant
+      summary: Create an organization
+      description: |
+        Platform administration. Creates an active tenant. Tenant codes are
+        unique; retrying a create returns 409 once the first attempt succeeded.
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTenantRequest" }
+            example: { code: initech, name: Initech LLC }
+      responses:
+        "201":
+          description: Tenant created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    get:
+      operationId: listTenants
+      summary: List organizations
+      description: Platform administration. Ordered by creation time, then ID.
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/TenantStatus" }
+      responses:
+        "200":
+          description: One page of tenants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/platform/tenants/{tenant_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    get:
+      operationId: getTenant
+      summary: Read an organization
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      responses:
+        "200":
+          description: The tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: renameTenant
+      summary: Rename an organization
+      description: Platform administration. Only `name` may change; the code is permanent.
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTenantRequest" }
+            example: { name: Initech Holdings }
+      responses:
+        "200":
+          description: The renamed tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/platform/tenants/{tenant_id}/suspend:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      operationId: suspendTenant
+      summary: Suspend an organization
+      description: |
+        Platform administration. Sets status to `suspended` and revokes every
+        session in the tenant in the same transaction. Suspending a suspended
+        tenant returns 409, so retries are detectable.
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      responses:
+        "200":
+          description: The suspended tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/platform/tenants/{tenant_id}/reactivate:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      operationId: reactivateTenant
+      summary: Reactivate an organization
+      description: Platform administration. Reactivating an active tenant returns 409.
+      tags: [Platform tenants]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: platform_admin
+      responses:
+        "200":
+          description: The reactivated tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/tenant:
+    get:
+      operationId: getCurrentTenant
+      summary: Read the caller's organization
+      description: The tenant is taken from the access token only.
+      tags: [Current tenant]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: tenant:read
+      responses:
+        "200":
+          description: The caller's tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: renameCurrentTenant
+      summary: Rename the caller's organization
+      tags: [Current tenant]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: tenant:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTenantRequest" }
+            example: { name: Acme Corporation EMEA }
+      responses:
+        "200":
+          description: The renamed tenant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/users:
+    post:
+      operationId: createMember
+      summary: Add a person to the caller's organization
+      description: |
+        Creates a membership in the caller's tenant. If no identity exists for
+        the email, a new identity is created with `password` as its first
+        credential, atomically with the membership. If an identity already
+        exists, it is linked as-is: its credentials and other memberships are
+        preserved and `password` is ignored. `password` is required in both
+        cases, so the response never reveals whether the email is known to
+        another tenant. An existing live membership returns 409; retrying a
+        successful create therefore returns 409.
+      tags: [Members]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateMemberRequest" }
+            example: { email: dana@example.com, password: correct-horse-battery }
+      responses:
+        "201":
+          description: Membership created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    get:
+      operationId: listMembers
+      summary: List members of the caller's organization
+      description: |
+        Live (not removed) memberships only, ordered by `created_at` then `id`
+        ascending. Filters are combined with AND.
+      tags: [Members]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user:list
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/MemberStatus" }
+        - name: email
+          in: query
+          required: false
+          description: Case-insensitive email prefix.
+          schema: { type: string, minLength: 1, maxLength: 254 }
+      responses:
+        "200":
+          description: One page of members.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/users/{member_id}:
+    parameters:
+      - $ref: "#/components/parameters/MemberID"
+    get:
+      operationId: getMember
+      summary: Read a member
+      tags: [Members]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user:read
+      responses:
+        "200":
+          description: The member.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateMember
+      summary: Update a member's status in the caller's organization
+      description: |
+        Changes tenant-specific state only. Global identity fields and
+        credentials cannot be changed here.
+      tags: [Members]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMemberRequest" }
+            example: { status: inactive }
+      responses:
+        "200":
+          description: The updated member.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberResponse" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      operationId: removeMember
+      summary: Remove a member from the caller's organization
+      description: |
+        Soft-deletes the membership and revokes its sessions. The global
+        identity and its memberships in other organizations are untouched.
+        Removing an already-removed member returns 404.
+      tags: [Members]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: user:delete
+      responses:
+        "204":
+          description: Membership removed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 components:
   securitySchemes:
     bearerAuth:
@@ -94,6 +414,18 @@ components:
         maxLength: 64
         pattern: "^[A-Za-z0-9._-]+$"
   parameters:
+    TenantID:
+      name: tenant_id
+      in: path
+      required: true
+      description: Tenant ID. Malformed IDs behave like unknown IDs (404).
+      schema: { type: string }
+    MemberID:
+      name: member_id
+      in: path
+      required: true
+      description: Membership ID in the caller's tenant. Unknown, removed, malformed and other-tenant IDs all return 404.
+      schema: { type: string }
     PageSize:
       name: page_size
       in: query
@@ -198,6 +530,114 @@ components:
           $ref: "#/components/schemas/Error"
         meta:
           $ref: "#/components/schemas/Meta"
+    TenantStatus:
+      type: string
+      enum: [active, suspended]
+    Tenant:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, status, created_at, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/ID" }
+        code:
+          type: string
+          description: Permanent lower-case slug, unique across the platform.
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        name: { type: string, minLength: 1, maxLength: 200 }
+        status: { $ref: "#/components/schemas/TenantStatus" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    CreateTenantRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        name: { type: string, minLength: 1, maxLength: 200 }
+    UpdateTenantRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+    TenantResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/Tenant" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    TenantListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Tenant" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    MemberStatus:
+      type: string
+      enum: [active, inactive]
+    Member:
+      type: object
+      additionalProperties: false
+      description: A person's membership in the caller's organization.
+      required: [id, user_id, email, status, created_at, updated_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/ID"
+        user_id:
+          $ref: "#/components/schemas/ID"
+        email: { type: string, format: email }
+        status: { $ref: "#/components/schemas/MemberStatus" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    CreateMemberRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Normalized (trimmed, lower-cased) before use.
+        password:
+          type: string
+          format: password
+          minLength: 12
+          description: |
+            First credential for a new identity. 12 to 72 bytes. Ignored when
+            the identity already exists.
+          writeOnly: true
+        status: { $ref: "#/components/schemas/MemberStatus" }
+    UpdateMemberRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/MemberStatus" }
+    MemberResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/Member" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    MemberListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
     HealthStatus:
       type: object
       additionalProperties: false

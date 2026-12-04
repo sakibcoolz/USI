@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/principal"
 )
 
 // Access classifies who may call a route. Every route declares one.
@@ -50,10 +51,21 @@ type Route struct {
 	Handler    http.Handler
 }
 
+// Authenticator resolves the verified caller of a request. It returns an
+// unauthenticated Principal (or an error) when the request carries no valid
+// credentials.
+type Authenticator func(r *http.Request) (principal.Principal, error)
+
 // Router is a route table on top of http.ServeMux. It answers unknown paths
 // with 404 resource_not_found and known paths with an unsupported method
 // with 405 method_not_allowed, both in the standard error envelope.
 type Router struct {
+	// Authenticate is consulted for every non-public route. When nil, every
+	// non-public route answers 401, so nothing is reachable until
+	// authentication is wired in (Phases 4 to 6). Services still enforce
+	// the platform-admin policy and each route's permission themselves.
+	Authenticate Authenticator
+
 	routes []Route
 }
 
@@ -92,9 +104,10 @@ func (r Route) validate() error {
 // Routes returns a copy of the registered routes, in registration order.
 func (rt *Router) Routes() []Route { return slices.Clone(rt.routes) }
 
-// Handler builds the ServeMux. Tenant member and platform admin routes are
-// refused until the authentication and authorization middleware that enforces
-// them exists (Phases 4 to 6). This keeps the router deny-by-default.
+// Handler builds the ServeMux. Non-public routes require Authenticate to
+// yield an authenticated principal, which handlers read from the request
+// context; without an authenticator they are refused. This keeps the router
+// deny-by-default.
 func (rt *Router) Handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -112,7 +125,7 @@ func (rt *Router) Handler() http.Handler {
 		methods := byPath[path]
 		for method, route := range methods {
 			// A GET pattern also serves HEAD.
-			mux.Handle(method+" "+path, guard(route))
+			mux.Handle(method+" "+path, rt.guard(route))
 		}
 		mux.Handle(path, methodNotAllowed(methods))
 	}
@@ -123,14 +136,26 @@ func (rt *Router) Handler() http.Handler {
 	return mux
 }
 
-func guard(route Route) http.Handler {
+func (rt *Router) guard(route Route) http.Handler {
 	if route.Access == AccessPublic {
 		return route.Handler
 	}
-	// Deny by default: no non-public route is reachable until an
-	// authentication and authorization layer is wired in.
+	authenticate := rt.Authenticate
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		WriteError(w, r, apperr.ErrUnauthenticated)
+		if authenticate == nil {
+			WriteError(w, r, apperr.ErrUnauthenticated)
+			return
+		}
+		p, err := authenticate(r)
+		if err != nil {
+			WriteError(w, r, err)
+			return
+		}
+		if !p.Authenticated() {
+			WriteError(w, r, apperr.ErrUnauthenticated)
+			return
+		}
+		route.Handler.ServeHTTP(w, r.WithContext(principal.WithContext(r.Context(), p)))
 	})
 }
 

@@ -57,6 +57,7 @@ type Config struct {
 	DBConnMaxLife   time.Duration
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+	BcryptCost      int
 }
 
 // LookupFunc returns an environment value and whether it was set.
@@ -77,6 +78,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		DBConnMaxLife:   l.duration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
 		LogLevel:        l.level("LOG_LEVEL", slog.LevelInfo),
 		ShutdownTimeout: l.duration("SHUTDOWN_TIMEOUT", 15*time.Second),
+		BcryptCost:      l.int("BCRYPT_COST", 12),
 	}
 
 	l.validate(&cfg)
@@ -178,6 +180,13 @@ func (l *loader) validate(c *Config) {
 	}
 	if c.ShutdownTimeout <= 0 {
 		l.fail("SHUTDOWN_TIMEOUT", "must be positive")
+	}
+	// bcrypt accepts 4..31; above 15 a single hash takes seconds.
+	switch {
+	case c.BcryptCost < 4 || c.BcryptCost > 15:
+		l.fail("BCRYPT_COST", "must be between 4 and 15")
+	case c.IsDeployed() && c.BcryptCost < 12:
+		l.fail("BCRYPT_COST", "must be at least 12 in staging and production")
 	}
 }
 

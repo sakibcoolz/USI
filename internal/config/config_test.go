@@ -34,7 +34,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.Env != config.EnvLocal || cfg.HTTPAddr != ":8080" || cfg.DBMaxOpenConns != 10 ||
 		cfg.DBMaxIdleConns != 5 || cfg.DBConnMaxLife != 30*time.Minute ||
-		cfg.LogLevel != slog.LevelInfo || cfg.ShutdownTimeout != 15*time.Second {
+		cfg.LogLevel != slog.LevelInfo || cfg.ShutdownTimeout != 15*time.Second || cfg.BcryptCost != 12 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	if cfg.DatabaseURL.Reveal() != validLocal()["DATABASE_URL"] {
@@ -80,6 +80,17 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 		{name: "bad lifetime", mutate: func(m map[string]string) { m["DB_CONN_MAX_LIFETIME"] = "forever" }, wantKey: "DB_CONN_MAX_LIFETIME"},
 		{name: "negative shutdown", mutate: func(m map[string]string) { m["SHUTDOWN_TIMEOUT"] = "-1s" }, wantKey: "SHUTDOWN_TIMEOUT"},
 		{name: "bad log level", mutate: func(m map[string]string) { m["LOG_LEVEL"] = "loud" }, wantKey: "LOG_LEVEL"},
+		{name: "bcrypt cost too low", mutate: func(m map[string]string) { m["BCRYPT_COST"] = "3" }, wantKey: "BCRYPT_COST"},
+		{name: "bcrypt cost too high", mutate: func(m map[string]string) { m["BCRYPT_COST"] = "16" }, wantKey: "BCRYPT_COST"},
+		{
+			name: "weak bcrypt cost in production",
+			mutate: func(m map[string]string) {
+				m["APP_ENV"] = "production"
+				m["DATABASE_URL"] = "postgres://usi:" + testPassword + "@db.internal:5432/usi?sslmode=verify-full"
+				m["BCRYPT_COST"] = "10"
+			},
+			wantKey: "BCRYPT_COST",
+		},
 		{
 			name: "production without tls",
 			mutate: func(m map[string]string) {

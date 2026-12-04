@@ -30,7 +30,7 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up() error = %v", err)
 	}
-	if !slices.Equal(applied, []int{1, 2, 3, 4}) {
+	if !slices.Equal(applied, []int{1, 2, 3, 4, 5}) {
 		t.Fatalf("Up() applied %v, want [1 2 3 4]", applied)
 	}
 
@@ -65,7 +65,7 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 		}
 		tables = append(tables, name)
 	}
-	want := []string{"audit_logs", "permissions", "refresh_tokens", "role_permissions", "roles", "schema_migrations", "sessions", "tenant_users", "tenants", "user_roles", "users"}
+	want := []string{"audit_logs", "permissions", "platform_admins", "refresh_tokens", "role_permissions", "roles", "schema_migrations", "sessions", "tenant_users", "tenants", "user_roles", "users"}
 	if !slices.Equal(tables, want) {
 		t.Fatalf("tables = %v, want %v", tables, want)
 	}
@@ -74,8 +74,8 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM permissions`).Scan(&permissionCount); err != nil {
 		t.Fatal(err)
 	}
-	if permissionCount != 21 {
-		t.Fatalf("permission catalog has %d keys, want 21 (docs/permissions.md)", permissionCount)
+	if permissionCount != 20 {
+		t.Fatalf("permission catalog has %d keys, want 20 (docs/permissions.md)", permissionCount)
 	}
 }
 
@@ -109,7 +109,7 @@ func TestConcurrentRunnersApplyEachMigrationOnce(t *testing.T) {
 		all = append(all, results[i]...)
 	}
 	slices.Sort(all)
-	if !slices.Equal(all, []int{1, 2, 3, 4}) {
+	if !slices.Equal(all, []int{1, 2, 3, 4, 5}) {
 		t.Fatalf("migrations applied across runners = %v, want each exactly once", all)
 	}
 }
@@ -234,7 +234,7 @@ func TestSeedsAreRepeatable(t *testing.T) {
 
 	counts := func() map[string]int {
 		out := map[string]int{}
-		for _, table := range []string{"tenants", "users", "tenant_users", "roles", "role_permissions", "user_roles"} {
+		for _, table := range []string{"tenants", "users", "tenant_users", "roles", "role_permissions", "user_roles", "platform_admins"} {
 			var n int
 			// Table names come from the fixed list above.
 			if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&n); err != nil {
@@ -245,7 +245,7 @@ func TestSeedsAreRepeatable(t *testing.T) {
 		return out
 	}
 
-	want := map[string]int{"tenants": 2, "users": 3, "tenant_users": 4, "roles": 4, "role_permissions": 23, "user_roles": 4}
+	want := map[string]int{"tenants": 2, "users": 4, "tenant_users": 4, "roles": 4, "role_permissions": 23, "user_roles": 4, "platform_admins": 1}
 	for run := 1; run <= 2; run++ {
 		if err := seeds.Apply(ctx, db); err != nil {
 			t.Fatalf("seed run %d: %v", run, err)
