@@ -1,0 +1,10 @@
+# OpenAPI lint configuration for `make openapi-lint`.
+extends:
+  - recommended
+
+rules:
+  # components/ is a shared library (error responses, pagination, bearer
+  # security) that operations reference as phases add endpoints.
+  no-unused-components: off
+  # The only server is the local Docker Compose stack.
+  no-server-example.com: off
