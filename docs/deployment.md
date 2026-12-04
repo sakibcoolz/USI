@@ -4,6 +4,10 @@
 
 Docker Compose provides the API and PostgreSQL. A clean checkout must support documented commands to start dependencies, apply migrations, load development seeds, run the API and execute unit and integration tests. Provide `.env.example` containing names and safe examples, never real secrets.
 
+Compose starts PostgreSQL, then runs the one-shot `migrate` service (`usi-migrate up`). The API starts only after that service exits successfully. `make seed` loads development fixtures, and `docker compose down -v` resets the local database.
+
+In deployed environments, run `usi-migrate up` once per release, before rolling out API replicas. The image contains both `/usi-api` (the entrypoint) and `/usi-migrate`. Replicas stay unready until the schema matches their build.
+
 ## Configuration
 
 Configuration is environment based and validated at startup. Required settings include server address, database URL, database pool limits, JWT issuer and audience, signing-key source, access-token lifetime, refresh-token lifetime, log level and shutdown timeout. Fail startup when required configuration is missing or unsafe.
