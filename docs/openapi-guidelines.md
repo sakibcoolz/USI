@@ -1,10 +1,18 @@
 # OpenAPI authoring guidelines
 
-The canonical specification will be `api/openapi.yaml` using OpenAPI 3.1 unless Phase 1 records another decision.
+The canonical specification is `api/openapi.yaml`, using OpenAPI 3.1.
 
 ## Required endpoint content
 
-Every operation defines a stable `operationId`, summary, tags, bearer security where applicable, required permission in the description or extension, path and query parameters, request schema, success response and relevant 400/401/403/404/409/422 responses.
+Every operation defines a stable `operationId`, summary, tags, bearer security where applicable, path and query parameters, request schema, success response and relevant 400/401/403/404/409/422 responses.
+
+Every operation also declares its access class in `x-usi-access` (`public`, `platform_admin` or `tenant_member`; see `docs/permissions.md`). Tenant member operations declare their permission key in `x-usi-permission`. Public operations set `security: []`. Reference the shared `components/responses` entries for errors rather than redefining them.
+
+## Validation
+
+- `make openapi-lint` validates the specification with Redocly CLI. `redocly.yaml` configures the rules.
+- `TestRoutesMatchOpenAPI` in `cmd/api` fails when a registered route is missing from the specification, when a documented operation is not implemented, or when the access class or permission differ.
+- Tenant member operations must document 401, 403 and 404.
 
 Reuse schemas for IDs, timestamps, pagination, request metadata and the standard error envelope. Provide realistic examples that contain no credentials or secrets.
 
