@@ -7,7 +7,7 @@ REDOCLY       := @redocly/cli@2.82.0
 # Local integration database; override for CI or another host.
 USI_TEST_DATABASE_URL ?= postgres://usi:$(shell sed -n 's/^POSTGRES_PASSWORD=//p' .env 2>/dev/null)@localhost:5432/usi?sslmode=disable
 
-.PHONY: help up down logs fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph
+.PHONY: help up down logs migrate migrate-status seed fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -21,11 +21,20 @@ down: ## Stop the Compose stack (keeps the database volume)
 logs: ## Follow API logs
 	docker compose logs -f api
 
+migrate: ## Apply pending migrations (Compose runs this before the API starts)
+	docker compose run --rm migrate up
+
+migrate-status: ## List migrations and when each was applied
+	docker compose run --rm migrate status
+
+seed: ## Load repeatable development fixtures (refused in staging and production)
+	docker compose run --rm migrate seed
+
 fmt: ## Format Go code
-	gofmt -w cmd internal tests
+	gofmt -w cmd internal tests migrations seeds
 
 fmt-check: ## Fail if Go code is not formatted
-	@out=$$(gofmt -l cmd internal tests); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l cmd internal tests migrations seeds); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 vet: ## Run go vet, including integration-tagged files
 	$(GO) vet ./...
