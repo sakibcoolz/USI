@@ -45,6 +45,9 @@ type Store interface {
 	RevokePlatformSession(ctx context.Context, ex database.Executor, sessionID, reason string) error
 	ActiveTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, userID string, now time.Time) (string, error)
 	ActivePlatformSession(ctx context.Context, ex database.Executor, sessionID, userID string, now time.Time) error
+	// TenantPermissions returns the sorted union of permission keys granted
+	// by the membership's live roles (ADR 0005).
+	TenantPermissions(ctx context.Context, ex database.Executor, tenantID, membershipID string) ([]string, error)
 }
 
 // Passwords hashes and compares passwords.
@@ -327,7 +330,13 @@ func (s *Service) Verify(ctx context.Context, accessToken string) (principal.Pri
 		if err != nil {
 			return principal.Principal{}, err
 		}
-		p := principal.ForTenant(c.Subject, c.TenantID, membershipID)
+		// Resolved on every request, so grant and assignment changes apply
+		// to tokens already issued (ADR 0005).
+		perms, err := s.store.TenantPermissions(ctx, s.pool, c.TenantID, membershipID)
+		if err != nil {
+			return principal.Principal{}, err
+		}
+		p := principal.ForTenant(c.Subject, c.TenantID, membershipID, perms...)
 		p.SessionID = c.SessionID
 		return p, nil
 	default: // TypePlatformAccess; Verify rejects every other type.

@@ -23,6 +23,7 @@ import (
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/platform/migrate"
+	"github.com/sakibcoolz/USI/internal/rbac"
 	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
 	"github.com/sakibcoolz/USI/internal/user"
@@ -148,11 +149,15 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 	if err != nil {
 		return nil, err
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{})
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
 	if err != nil {
 		return nil, err
 	}
 	users, err := user.NewService(pool, user.Repository{}, hasher)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := rbac.NewService(pool, rbac.Repository{})
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +180,7 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 		sessions: sessionHandler,
 		tenants:  tenant.NewHandler(tenants),
 		users:    user.NewHandler(users),
+		roles:    rbac.NewHandler(roles),
 	})
 
 	return httpx.Chain(rt.Handler(),
@@ -189,6 +195,7 @@ type handlers struct {
 	sessions *session.Handler
 	tenants  *tenant.Handler
 	users    *user.Handler
+	roles    *rbac.Handler
 }
 
 // registerRoutes declares every operation with its access class and, for
@@ -200,4 +207,5 @@ func registerRoutes(rt *httpx.Router, h handlers) {
 	h.sessions.Routes(rt)
 	h.tenants.Routes(rt)
 	h.users.Routes(rt)
+	h.roles.Routes(rt)
 }

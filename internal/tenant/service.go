@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/ids"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
+	"github.com/sakibcoolz/USI/internal/user"
 	"github.com/sakibcoolz/USI/internal/validate"
 )
 
@@ -21,25 +23,37 @@ type Store interface {
 	Rename(ctx context.Context, ex database.Executor, id, name string) (Tenant, error)
 	Transition(ctx context.Context, ex database.Executor, id, from, to string) (Tenant, error)
 	RevokeSessions(ctx context.Context, ex database.Executor, tenantID, reason string) error
+
+	// Bootstrap steps (ADR 0005).
+	user.IdentityStore
+	CreateMembership(ctx context.Context, ex database.Executor, tenantID, userID string) (membershipID string, err error)
+	CreateSystemRole(ctx context.Context, ex database.Executor, tenantID string) (roleID string, err error)
+	AssignRole(ctx context.Context, ex database.Executor, tenantID, membershipID, roleID string) error
 }
 
 // Service owns tenant policy. Lifecycle operations require a platform
 // administrator (ADR 0003); current-tenant operations act only on the
 // principal's own tenant.
 type Service struct {
-	pool  database.Pool
-	store Store
+	pool   database.Pool
+	store  Store
+	hasher auth.Hasher
 }
 
 // NewService returns a Service.
-func NewService(pool database.Pool, store Store) (*Service, error) {
-	if pool == nil || store == nil {
-		return nil, errors.New("tenant: NewService requires a pool and a store")
+func NewService(pool database.Pool, store Store, hasher auth.Hasher) (*Service, error) {
+	if pool == nil || store == nil || hasher == nil {
+		return nil, errors.New("tenant: NewService requires a pool, a store and a hasher")
 	}
-	return &Service{pool: pool, store: store}, nil
+	return &Service{pool: pool, store: store, hasher: hasher}, nil
 }
 
-// Create creates an active tenant.
+// Create creates an active tenant with its system administrator role and
+// first administrator in one transaction (ADR 0005). Either everything
+// exists afterwards or nothing does.
+//
+// The administrator identity is reused when the email already exists; its
+// password then stays unchanged.
 func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateInput) (Tenant, error) {
 	if err := p.RequirePlatformAdmin(); err != nil {
 		return Tenant{}, err
@@ -48,7 +62,36 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 	if err := in.validate(); err != nil {
 		return Tenant{}, err
 	}
-	return s.store.Create(ctx, s.pool, in)
+	// Hash outside the transaction: bcrypt is slow and needs no lock.
+	hash, err := s.hasher.Hash(ctx, in.Admin.Password)
+	if err != nil {
+		return Tenant{}, err
+	}
+	var out Tenant
+	err = s.pool.InTx(ctx, func(ex database.Executor) error {
+		t, err := s.store.Create(ctx, ex, in)
+		if err != nil {
+			return err
+		}
+		roleID, err := s.store.CreateSystemRole(ctx, ex, t.ID)
+		if err != nil {
+			return err
+		}
+		userID, err := user.EnsureIdentity(ctx, ex, s.store, in.Admin.Email, hash)
+		if err != nil {
+			return err
+		}
+		membershipID, err := s.store.CreateMembership(ctx, ex, t.ID, userID)
+		if err != nil {
+			return err
+		}
+		if err := s.store.AssignRole(ctx, ex, t.ID, membershipID, roleID); err != nil {
+			return err
+		}
+		out = t
+		return nil
+	})
+	return out, err
 }
 
 // Get returns any tenant.

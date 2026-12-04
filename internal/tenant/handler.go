@@ -60,8 +60,12 @@ func toResponse(t Tenant) tenantResponse {
 }
 
 type createRequest struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
+	Code  string `json:"code"`
+	Name  string `json:"name"`
+	Admin struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	} `json:"admin"`
 }
 
 type renameRequest struct {
@@ -74,7 +78,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	t, err := h.ops.Create(r.Context(), principal.FromContext(r.Context()), CreateInput(req))
+	t, err := h.ops.Create(r.Context(), principal.FromContext(r.Context()), CreateInput{
+		Code: req.Code, Name: req.Name,
+		Admin: AdminInput{Email: req.Admin.Email, Password: req.Admin.Password},
+	})
 	h.write(w, r, http.StatusCreated, t, err)
 }
 

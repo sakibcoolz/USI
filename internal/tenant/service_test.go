@@ -23,9 +23,20 @@ func (p *fakePool) InTx(_ context.Context, fn func(database.Executor) error) err
 }
 
 type fakeStore struct {
-	tenants map[string]Tenant
-	calls   []string
-	revoked []string
+	tenants    map[string]Tenant
+	identities map[string]string // email -> user ID
+	calls      []string
+	revoked    []string
+	failStep   string // bootstrap step that returns errBoom
+}
+
+var errBoom = errors.New("boom")
+
+type fakeHasher struct{ calls int }
+
+func (h *fakeHasher) Hash(_ context.Context, pw string) (string, error) {
+	h.calls++
+	return "hash:" + pw, nil
 }
 
 const (
@@ -34,10 +45,49 @@ const (
 )
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{tenants: map[string]Tenant{
-		acmeID:  {ID: acmeID, Code: "acme", Name: "Acme", Status: StatusActive},
-		otherID: {ID: otherID, Code: "globex", Name: "Globex", Status: StatusActive},
-	}}
+	return &fakeStore{
+		tenants: map[string]Tenant{
+			acmeID:  {ID: acmeID, Code: "acme", Name: "Acme", Status: StatusActive},
+			otherID: {ID: otherID, Code: "globex", Name: "Globex", Status: StatusActive},
+		},
+		identities: map[string]string{"existing@example.com": "u-existing"},
+	}
+}
+
+func (f *fakeStore) step(name string) error {
+	f.calls = append(f.calls, name)
+	if f.failStep == name {
+		return errBoom
+	}
+	return nil
+}
+
+func (f *fakeStore) FindIdentity(_ context.Context, _ database.Executor, email string) (string, bool, error) {
+	if err := f.step("find-identity:" + email); err != nil {
+		return "", false, err
+	}
+	id, ok := f.identities[email]
+	return id, ok, nil
+}
+
+func (f *fakeStore) CreateIdentity(_ context.Context, _ database.Executor, email, hash string) (string, bool, error) {
+	if err := f.step("create-identity:" + email + ":" + hash); err != nil {
+		return "", false, err
+	}
+	f.identities[email] = "u-new"
+	return "u-new", true, nil
+}
+
+func (f *fakeStore) CreateSystemRole(_ context.Context, _ database.Executor, tenantID string) (string, error) {
+	return "r-admin", f.step("system-role:" + tenantID)
+}
+
+func (f *fakeStore) CreateMembership(_ context.Context, _ database.Executor, tenantID, userID string) (string, error) {
+	return "m-admin", f.step("membership:" + tenantID + ":" + userID)
+}
+
+func (f *fakeStore) AssignRole(_ context.Context, _ database.Executor, tenantID, membershipID, roleID string) error {
+	return f.step("assign:" + tenantID + ":" + membershipID + ":" + roleID)
 }
 
 func (f *fakeStore) Create(_ context.Context, _ database.Executor, in CreateInput) (Tenant, error) {
@@ -99,7 +149,7 @@ func (f *fakeStore) RevokeSessions(_ context.Context, _ database.Executor, tenan
 func newTestService(t *testing.T) (*Service, *fakeStore, *fakePool) {
 	t.Helper()
 	store, pool := newFakeStore(), &fakePool{}
-	svc, err := NewService(pool, store)
+	svc, err := NewService(pool, store, &fakeHasher{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +158,17 @@ func newTestService(t *testing.T) (*Service, *fakeStore, *fakePool) {
 
 var ops = principal.ForPlatformAdmin("u-ops")
 
+var admin = AdminInput{Email: "root@initech.example", Password: "correct horse battery"}
+
+func newTenant(code, name string) CreateInput {
+	return CreateInput{Code: code, Name: name, Admin: admin}
+}
+
 func TestPlatformOperationsRequirePlatformAdmin(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func(*Service, principal.Principal) error{
 		"create": func(s *Service, p principal.Principal) error {
-			_, err := s.Create(ctx, p, CreateInput{Code: "initech", Name: "Initech"})
+			_, err := s.Create(ctx, p, newTenant("initech", "Initech"))
 			return err
 		},
 		"get": func(s *Service, p principal.Principal) error { _, err := s.Get(ctx, p, acmeID); return err },
@@ -156,12 +212,16 @@ func TestCreateValidation(t *testing.T) {
 		in        CreateInput
 		wantField string
 	}{
-		{name: "missing code", in: CreateInput{Name: "Initech"}, wantField: "code"},
-		{name: "upper-case code", in: CreateInput{Code: "Initech", Name: "Initech"}, wantField: "code"},
-		{name: "code with space", in: CreateInput{Code: "ini tech", Name: "Initech"}, wantField: "code"},
-		{name: "code too long", in: CreateInput{Code: strings.Repeat("a", 64), Name: "Initech"}, wantField: "code"},
-		{name: "blank name", in: CreateInput{Code: "initech", Name: "   "}, wantField: "name"},
-		{name: "name too long", in: CreateInput{Code: "initech", Name: strings.Repeat("n", 201)}, wantField: "name"},
+		{name: "missing code", in: newTenant("", "Initech"), wantField: "code"},
+		{name: "upper-case code", in: newTenant("Initech", "Initech"), wantField: "code"},
+		{name: "code with space", in: newTenant("ini tech", "Initech"), wantField: "code"},
+		{name: "code too long", in: newTenant(strings.Repeat("a", 64), "Initech"), wantField: "code"},
+		{name: "blank name", in: newTenant("initech", "   "), wantField: "name"},
+		{name: "name too long", in: newTenant("initech", strings.Repeat("n", 201)), wantField: "name"},
+		{name: "missing admin email", in: CreateInput{Code: "initech", Name: "Initech", Admin: AdminInput{Password: admin.Password}}, wantField: "admin.email"},
+		{name: "malformed admin email", in: CreateInput{Code: "initech", Name: "Initech", Admin: AdminInput{Email: "root", Password: admin.Password}}, wantField: "admin.email"},
+		{name: "missing admin password", in: CreateInput{Code: "initech", Name: "Initech", Admin: AdminInput{Email: admin.Email}}, wantField: "admin.password"},
+		{name: "short admin password", in: CreateInput{Code: "initech", Name: "Initech", Admin: AdminInput{Email: admin.Email, Password: "short"}}, wantField: "admin.password"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -180,13 +240,76 @@ func TestCreateValidation(t *testing.T) {
 
 func TestCreateTrimsAndDetectsDuplicates(t *testing.T) {
 	svc, _, _ := newTestService(t)
-	got, err := svc.Create(context.Background(), ops, CreateInput{Code: " initech ", Name: "  Initech  "})
+	got, err := svc.Create(context.Background(), ops, newTenant(" initech ", "  Initech  "))
 	if err != nil || got.Code != "initech" || got.Name != "Initech" {
 		t.Fatalf("Create() = %+v, %v", got, err)
 	}
-	if _, err := svc.Create(context.Background(), ops, CreateInput{Code: "initech", Name: "Again"}); !errors.Is(err, apperr.ErrConflict) {
+	if _, err := svc.Create(context.Background(), ops, newTenant("initech", "Again")); !errors.Is(err, apperr.ErrConflict) {
 		t.Fatalf("duplicate Create() = %v, want ErrConflict", err)
 	}
+}
+
+func TestCreateBootstrapsAdministratorInOneTransaction(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("new identity", func(t *testing.T) {
+		svc, store, pool := newTestService(t)
+		in := newTenant("initech", "Initech")
+		in.Admin.Email = "  Root@Initech.Example "
+		if _, err := svc.Create(ctx, ops, in); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"create",
+			"system-role:new",
+			"find-identity:root@initech.example",
+			"create-identity:root@initech.example:hash:" + admin.Password,
+			"membership:new:u-new",
+			"assign:new:m-admin:r-admin",
+		}
+		if strings.Join(store.calls, "\n") != strings.Join(want, "\n") || pool.txs != 1 {
+			t.Fatalf("calls = %q in %d transactions, want %q in 1", store.calls, pool.txs, want)
+		}
+	})
+
+	t.Run("existing identity keeps its password", func(t *testing.T) {
+		svc, store, _ := newTestService(t)
+		in := newTenant("initech", "Initech")
+		in.Admin.Email = "existing@example.com"
+		if _, err := svc.Create(ctx, ops, in); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range store.calls {
+			if strings.HasPrefix(c, "create-identity") {
+				t.Fatalf("existing identity was recreated: %q", store.calls)
+			}
+		}
+		if !contains(store.calls, "membership:new:u-existing") {
+			t.Fatalf("calls = %q, want membership for the existing identity", store.calls)
+		}
+	})
+
+	for _, step := range []string{"system-role:new", "membership:new:u-new", "assign:new:m-admin:r-admin"} {
+		t.Run("failure at "+step, func(t *testing.T) {
+			svc, store, pool := newTestService(t)
+			store.failStep = step
+			if _, err := svc.Create(ctx, ops, newTenant("initech", "Initech")); !errors.Is(err, errBoom) {
+				t.Fatalf("Create() = %v, want the step's error", err)
+			}
+			if pool.txs != 1 {
+				t.Fatalf("transactions = %d, want every step in one", pool.txs)
+			}
+		})
+	}
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 func TestSuspendAndReactivate(t *testing.T) {

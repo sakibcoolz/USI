@@ -24,6 +24,15 @@ type Store interface {
 	UpdateStatus(ctx context.Context, ex database.Executor, tenantID, id, status string) (Member, error)
 	SoftDelete(ctx context.Context, ex database.Executor, tenantID, id string) error
 	RevokeSessions(ctx context.Context, ex database.Executor, tenantID, membershipID, reason string) error
+	// GuardLastAdmin returns apperr.ErrConflict when the membership is the
+	// tenant's last active administrator (ADR 0005).
+	GuardLastAdmin(ctx context.Context, ex database.Executor, tenantID, membershipID string) error
+}
+
+// IdentityStore finds and creates global identities.
+type IdentityStore interface {
+	FindIdentity(ctx context.Context, ex database.Executor, email string) (string, bool, error)
+	CreateIdentity(ctx context.Context, ex database.Executor, email, passwordHash string) (string, bool, error)
 }
 
 // Service owns membership policy. Every operation acts only in the
@@ -71,7 +80,7 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 
 	var out Member
 	err = s.pool.InTx(ctx, func(ex database.Executor) error {
-		userID, err := s.identityFor(ctx, ex, in.Email, hash)
+		userID, err := EnsureIdentity(ctx, ex, s.store, in.Email, hash)
 		if err != nil {
 			return err
 		}
@@ -81,18 +90,19 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 	return out, err
 }
 
-// identityFor returns the identity for email, creating it with hash when
-// absent. A concurrent creator winning the insert is handled by looking up
-// the identity it committed.
-func (s *Service) identityFor(ctx context.Context, ex database.Executor, email, hash string) (string, error) {
-	if id, found, err := s.store.FindIdentity(ctx, ex, email); err != nil || found {
+// EnsureIdentity returns the identity for a normalized email, creating it
+// with hash when absent. An existing identity is returned unchanged. A
+// concurrent creator winning the insert is handled by looking up the
+// identity it committed. Tenant bootstrap uses it too.
+func EnsureIdentity(ctx context.Context, ex database.Executor, store IdentityStore, email, hash string) (string, error) {
+	if id, found, err := store.FindIdentity(ctx, ex, email); err != nil || found {
 		return id, err
 	}
-	id, created, err := s.store.CreateIdentity(ctx, ex, email, hash)
+	id, created, err := store.CreateIdentity(ctx, ex, email, hash)
 	if err != nil || created {
 		return id, err
 	}
-	id, found, err := s.store.FindIdentity(ctx, ex, email)
+	id, found, err := store.FindIdentity(ctx, ex, email)
 	if err != nil {
 		return "", err
 	}
@@ -132,7 +142,8 @@ func (s *Service) List(ctx context.Context, p principal.Principal, f ListFilter,
 	return items, next, nil
 }
 
-// UpdateStatus changes a member's status in the principal's tenant.
+// UpdateStatus changes a member's status in the principal's tenant. The
+// last active administrator cannot be deactivated.
 func (s *Service) UpdateStatus(ctx context.Context, p principal.Principal, id, status string) (Member, error) {
 	if err := p.RequireTenant("user:update"); err != nil {
 		return Member{}, err
@@ -145,13 +156,24 @@ func (s *Service) UpdateStatus(ctx context.Context, p principal.Principal, id, s
 	if err := v.Err(); err != nil {
 		return Member{}, err
 	}
-	return s.store.UpdateStatus(ctx, s.pool, p.TenantID, id, status)
+	var out Member
+	err := s.pool.InTx(ctx, func(ex database.Executor) error {
+		if status != StatusActive {
+			if err := s.store.GuardLastAdmin(ctx, ex, p.TenantID, id); err != nil {
+				return err
+			}
+		}
+		var err error
+		out, err = s.store.UpdateStatus(ctx, ex, p.TenantID, id, status)
+		return err
+	})
+	return out, err
 }
 
 // Remove soft-deletes a membership of the principal's tenant and revokes
 // its sessions in the same transaction. The identity and its other
 // memberships are untouched. Removing a removed member returns
-// apperr.ErrNotFound.
+// apperr.ErrNotFound. The last active administrator cannot be removed.
 func (s *Service) Remove(ctx context.Context, p principal.Principal, id string) error {
 	if err := p.RequireTenant("user:delete"); err != nil {
 		return err
@@ -160,6 +182,9 @@ func (s *Service) Remove(ctx context.Context, p principal.Principal, id string) 
 		return apperr.ErrNotFound
 	}
 	return s.pool.InTx(ctx, func(ex database.Executor) error {
+		if err := s.store.GuardLastAdmin(ctx, ex, p.TenantID, id); err != nil {
+			return err
+		}
 		if err := s.store.SoftDelete(ctx, ex, p.TenantID, id); err != nil {
 			return err
 		}

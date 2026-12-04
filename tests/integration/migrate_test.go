@@ -30,8 +30,8 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up() error = %v", err)
 	}
-	if !slices.Equal(applied, []int{1, 2, 3, 4, 5, 6}) {
-		t.Fatalf("Up() applied %v, want [1 2 3 4]", applied)
+	if !slices.Equal(applied, []int{1, 2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("Up() applied %v, want [1 2 3 4 5 6 7]", applied)
 	}
 
 	again, err := r.Up(ctx)
@@ -109,7 +109,7 @@ func TestConcurrentRunnersApplyEachMigrationOnce(t *testing.T) {
 		all = append(all, results[i]...)
 	}
 	slices.Sort(all)
-	if !slices.Equal(all, []int{1, 2, 3, 4, 5, 6}) {
+	if !slices.Equal(all, []int{1, 2, 3, 4, 5, 6, 7}) {
 		t.Fatalf("migrations applied across runners = %v, want each exactly once", all)
 	}
 }
@@ -245,7 +245,7 @@ func TestSeedsAreRepeatable(t *testing.T) {
 		return out
 	}
 
-	want := map[string]int{"tenants": 2, "users": 4, "tenant_users": 4, "roles": 4, "role_permissions": 23, "user_roles": 4, "platform_admins": 1}
+	want := map[string]int{"tenants": 2, "users": 4, "tenant_users": 4, "roles": 6, "role_permissions": 63, "user_roles": 6, "platform_admins": 1}
 	for run := 1; run <= 2; run++ {
 		if err := seeds.Apply(ctx, db); err != nil {
 			t.Fatalf("seed run %d: %v", run, err)
@@ -269,13 +269,18 @@ func TestSeedsAreRepeatable(t *testing.T) {
 		t.Fatalf("alice belongs to %d tenants, want 2", aliceTenants)
 	}
 
-	// The two tenants' roles grant non-overlapping permission sets.
+	// The two tenants' custom roles grant non-overlapping permission sets.
+	// System roles grant everything and are excluded.
 	var shared int
 	if err := db.QueryRowContext(ctx, `
 		SELECT count(*) FROM (
-			SELECT permission_id FROM role_permissions WHERE tenant_id = $1
+			SELECT rp.permission_id FROM role_permissions rp
+			JOIN roles r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id
+			WHERE rp.tenant_id = $1 AND NOT r.is_system
 			INTERSECT
-			SELECT permission_id FROM role_permissions WHERE tenant_id = $2
+			SELECT rp.permission_id FROM role_permissions rp
+			JOIN roles r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id
+			WHERE rp.tenant_id = $2 AND NOT r.is_system
 		) overlap`, tenantAcme, tenantGlobex,
 	).Scan(&shared); err != nil {
 		t.Fatal(err)

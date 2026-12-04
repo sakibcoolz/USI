@@ -9,6 +9,7 @@ import (
 
 	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/platform/database"
+	"github.com/sakibcoolz/USI/internal/rbac"
 )
 
 // TenantLogin is everything login needs to decide, read in one query. The
@@ -276,6 +277,11 @@ func (Repository) ActiveTenantSession(ctx context.Context, ex database.Executor,
 		return "", fmt.Errorf("check session: %w", err)
 	}
 	return membershipID, nil
+}
+
+// TenantPermissions delegates to rbac.Repository.EffectivePermissions.
+func (Repository) TenantPermissions(ctx context.Context, ex database.Executor, tenantID, membershipID string) ([]string, error) {
+	return rbac.Repository{}.EffectivePermissions(ctx, ex, tenantID, membershipID)
 }
 
 // ActivePlatformSession returns nil when the platform session is live, the
