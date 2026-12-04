@@ -1,4 +1,4 @@
-# Local development stack: PostgreSQL and the API.
+# Local development stack: PostgreSQL, the migration step and the API.
 #
 #   cp .env.example .env   # then edit POSTGRES_PASSWORD
 #   docker compose up --build
@@ -24,11 +24,27 @@ services:
       timeout: 3s
       retries: 30
 
+  # One-shot schema step: applies pending migrations, then exits. The API
+  # waits for it. Load development fixtures with `make seed`.
+  migrate:
+    build: .
+    entrypoint: ["/usi-migrate"]
+    command: ["up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      DATABASE_URL: postgres://${POSTGRES_USER:-usi}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-usi}?sslmode=disable
+    restart: "no"
+
   api:
     build: .
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       APP_ENV: ${APP_ENV:-local}
       HTTP_ADDR: ":8080"

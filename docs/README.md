@@ -18,6 +18,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 ## Engineering references
 
 - [Design summary](design.md)
+- [Entity-relationship diagram](er-diagram.md)
 - [Permission catalog](permissions.md)
 - [Error catalog](error-catalog.md)
 - [Events and audit taxonomy](events.md)
@@ -31,6 +32,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [Architecture decisions](decisions.md)
 - [ADR template](adr/0000-template.md)
 - [ADR 0001: Phase 1 service foundation](adr/0001-phase-1-service-foundation.md)
+- [ADR 0002: Schema migrations and session storage](adr/0002-schema-migrations-and-session-storage.md)
 - [Glossary](glossary.md)
 - [Contributing guide](../CONTRIBUTING.md)
 

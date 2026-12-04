@@ -1,0 +1,142 @@
+# Entity-relationship diagram
+
+This is the schema as of migration `0004`. Source of truth: `migrations/*.sql`.
+
+```mermaid
+erDiagram
+    tenants ||--o{ tenant_users : "has members"
+    users   ||--o{ tenant_users : "joins tenants"
+    tenants ||--o{ roles : "defines"
+    tenant_users ||--o{ user_roles : "holds"
+    roles        ||--o{ user_roles : "assigned via"
+    roles        ||--o{ role_permissions : "grants"
+    permissions  ||--o{ role_permissions : "granted via"
+    tenant_users ||--o{ sessions : "signs in as"
+    sessions     ||--o{ refresh_tokens : "rotates"
+    tenants      |o--o{ audit_logs : "records (NULL = platform)"
+    users        |o--o{ audit_logs : "acts in"
+    tenant_users |o--o{ audit_logs : "acts as"
+
+    tenants {
+        uuid id PK
+        text code UK "lower-case slug"
+        text name
+        text status "active | suspended"
+        bigint authz_version "cache invalidation"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    users {
+        uuid id PK
+        text email UK "normalized: trimmed, lower-case"
+        text password_hash "bcrypt"
+        text status "active | disabled"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    tenant_users {
+        uuid id PK
+        uuid tenant_id FK "UK (tenant_id, id)"
+        uuid user_id FK "UK (tenant_id, user_id) where live"
+        text status "active | inactive"
+        timestamptz deleted_at "soft delete"
+    }
+    roles {
+        uuid id PK
+        uuid tenant_id FK "UK (tenant_id, id)"
+        text name "UK (tenant_id, lower(name)) where live"
+        text description
+        timestamptz deleted_at "soft delete"
+    }
+    permissions {
+        uuid id PK
+        text key UK "resource:action"
+        text description
+    }
+    user_roles {
+        uuid tenant_id PK "shared by both composite FKs"
+        uuid tenant_user_id PK "FK (tenant_id, tenant_user_id)"
+        uuid role_id PK "FK (tenant_id, role_id)"
+    }
+    role_permissions {
+        uuid tenant_id PK "FK (tenant_id, role_id)"
+        uuid role_id PK
+        uuid permission_id PK "FK, global"
+    }
+    sessions {
+        uuid id PK
+        uuid tenant_id "FK (tenant_id, tenant_user_id, user_id)"
+        uuid user_id
+        uuid tenant_user_id
+        timestamptz expires_at
+        timestamptz revoked_at
+        text revoked_reason "required when revoked"
+    }
+    refresh_tokens {
+        uuid id PK
+        uuid tenant_id "FK (tenant_id, session_id)"
+        uuid session_id "one unrotated token per session"
+        bytea token_hash UK "SHA-256, 32 bytes"
+        timestamptz expires_at
+        timestamptz rotated_at
+    }
+    audit_logs {
+        uuid id PK
+        uuid tenant_id FK "nullable"
+        text event "domain.entity.outcome"
+        uuid actor_user_id FK
+        uuid actor_tenant_user_id "FK (tenant_id, actor_tenant_user_id)"
+        text target_type
+        text target_id
+        text request_id
+        text outcome "success | failure"
+        jsonb metadata "object, no secrets"
+        timestamptz created_at
+    }
+```
+
+## Ownership
+
+| Table | Owner | How the database enforces it |
+|---|---|---|
+| `tenants` | Root | — |
+| `users` | Global | Unique normalized email |
+| `permissions` | Global | Unique `resource:action` key |
+| `tenant_users` | Tenant | `tenant_id` FK. `UNIQUE (tenant_id, id)` and `UNIQUE (tenant_id, id, user_id)` are the targets for composite FKs |
+| `roles` | Tenant | `tenant_id` FK. `UNIQUE (tenant_id, id)` is the target for composite FKs |
+| `user_roles` | Tenant | The membership and the role are both referenced through `(tenant_id, …)`, so they must share a tenant |
+| `role_permissions` | Tenant | The role is referenced through `(tenant_id, role_id)`. The permission is global |
+| `sessions` | Tenant | `(tenant_id, tenant_user_id, user_id)` must match one membership row |
+| `refresh_tokens` | Tenant | The session is referenced through `(tenant_id, session_id)` |
+| `audit_logs` | Tenant, or platform when `tenant_id` is NULL | An acting membership is referenced through `(tenant_id, actor_tenant_user_id)`. Triggers reject UPDATE, DELETE and TRUNCATE |
+
+## Cardinalities
+
+- A user has zero or more memberships, at most one live membership per tenant.
+- A membership has zero or more roles. A role is held by zero or more memberships in its own tenant.
+- A role grants zero or more permissions. A permission is granted by zero or more roles across all tenants.
+- A membership has zero or more sessions. A session has one or more refresh tokens, and exactly one of them is unrotated while the session is usable.
+
+Rules a foreign key cannot express are enforced by services:
+- A session's membership, user and tenant must be active at login and refresh.
+- Soft-deleted roles and memberships grant nothing.
+
+## Index map
+
+| Index | Query it serves |
+|---|---|
+| `tenant_users_live_membership_key (tenant_id, user_id) WHERE deleted_at IS NULL` | Membership lookup at login and authorization; uniqueness |
+| `tenant_users_tenant_list_idx (tenant_id, deleted_at, created_at, id)` | Paginated member list |
+| `tenant_users_user_id_idx (user_id)` | All tenants of one user |
+| `roles_tenant_name_key (tenant_id, lower(name)) WHERE deleted_at IS NULL` | Role-name uniqueness and lookup |
+| `roles_tenant_list_idx (tenant_id, deleted_at, created_at, id)` | Paginated role list |
+| `user_roles_pkey (tenant_id, tenant_user_id, role_id)` | Roles of a membership |
+| `user_roles_role_idx (tenant_id, role_id)` | Members holding a role |
+| `role_permissions_pkey (tenant_id, role_id, permission_id)` | Permissions of a role |
+| `role_permissions_permission_idx (permission_id)` | FK support when a permission is retired |
+| `sessions_tenant_user_idx (tenant_id, user_id, revoked_at)` | Active sessions of a user in a tenant |
+| `refresh_tokens_token_hash_key (token_hash)` | Refresh lookup by digest |
+| `refresh_tokens_one_current_per_session (session_id) WHERE rotated_at IS NULL` | Prevents two concurrent refreshes from both succeeding |
+| `audit_logs_tenant_history_idx (tenant_id, created_at DESC, id DESC)` | Tenant audit history, newest first |
+
+Phase 7 confirms these with query plans on representative data.
