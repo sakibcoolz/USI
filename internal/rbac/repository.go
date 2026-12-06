@@ -164,7 +164,8 @@ func notFoundOrSystem(ctx context.Context, ex database.Executor, tenantID, id st
 
 // Catalog returns every permission, ordered by key.
 func (Repository) Catalog(ctx context.Context, ex database.Executor) ([]Permission, error) {
-	return queryPermissions(ctx, ex, "catalog", `SELECT id, key, description FROM permissions ORDER BY key`)
+	rows, err := ex.QueryContext(ctx, `SELECT id, key, description FROM permissions ORDER BY key`)
+	return scanPermissions("catalog", rows, err)
 }
 
 // FindPermission returns the catalog entry for key.
@@ -183,16 +184,18 @@ func (Repository) FindPermission(ctx context.Context, ex database.Executor, key 
 // RoleGrants returns the permissions a role grants, ordered by key. The
 // role must be live in the tenant.
 func (Repository) RoleGrants(ctx context.Context, ex database.Executor, tenantID, roleID string) ([]Permission, error) {
-	return queryPermissions(ctx, ex, "role grants", `
+	rows, err := ex.QueryContext(ctx, `
 		SELECT p.id, p.key, p.description
 		FROM role_permissions rp
 		JOIN permissions p ON p.id = rp.permission_id
 		WHERE rp.tenant_id = $1 AND rp.role_id = $2
 		ORDER BY p.key`, tenantID, roleID)
+	return scanPermissions("role grants", rows, err)
 }
 
-func queryPermissions(ctx context.Context, ex database.Executor, op, query string, args ...any) ([]Permission, error) {
-	rows, err := ex.QueryContext(ctx, query, args...)
+// scanPermissions reads permission rows. Callers run the query themselves
+// so the SQL stays statically checkable (tests/static).
+func scanPermissions(op string, rows *sql.Rows, err error) ([]Permission, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rbac: %s: %w", op, err)
 	}
