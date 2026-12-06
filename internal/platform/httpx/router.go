@@ -66,9 +66,9 @@ type Authenticator func(r *http.Request) (principal.Principal, error)
 // with 405 method_not_allowed, both in the standard error envelope.
 type Router struct {
 	// Authenticate is consulted for every non-public route. When nil, every
-	// non-public route answers 401, so nothing is reachable until
-	// authentication is wired in (Phases 4 to 6). Services still enforce
-	// the platform-admin policy and each route's permission themselves.
+	// non-public route answers 401. After authentication the router
+	// enforces the route's access class and permission before the handler
+	// runs (ADR 0006). Services repeat the check as defense in depth.
 	Authenticate Authenticator
 
 	routes []Route
@@ -110,9 +110,9 @@ func (r Route) validate() error {
 func (rt *Router) Routes() []Route { return slices.Clone(rt.routes) }
 
 // Handler builds the ServeMux. Non-public routes require Authenticate to
-// yield an authenticated principal, which handlers read from the request
-// context; without an authenticator they are refused. This keeps the router
-// deny-by-default.
+// yield an authenticated principal that satisfies the route's access
+// class; handlers read it from the request context. Without an
+// authenticator they are refused. This keeps the router deny-by-default.
 func (rt *Router) Handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -160,8 +160,29 @@ func (rt *Router) guard(route Route) http.Handler {
 			WriteError(w, r, apperr.ErrUnauthenticated)
 			return
 		}
+		if err := authorize(route, p); err != nil {
+			WriteError(w, r, err)
+			return
+		}
 		route.Handler.ServeHTTP(w, r.WithContext(principal.WithContext(r.Context(), p)))
 	})
+}
+
+// authorize enforces the route's access class for an authenticated
+// principal. It runs before the handler reads the request, so a caller
+// without access learns nothing about the body or the identifiers in the
+// path. Unknown classes are denied.
+func authorize(route Route, p principal.Principal) error {
+	switch route.Access {
+	case AccessPlatformAdmin:
+		return p.RequirePlatformAdmin()
+	case AccessTenantMember:
+		return p.RequireTenant(route.Permission)
+	case AccessTenantSession:
+		return p.RequireTenantSession()
+	default:
+		return apperr.ErrPermissionDenied
+	}
 }
 
 func methodNotAllowed(methods map[string]Route) http.Handler {

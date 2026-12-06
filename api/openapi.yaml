@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -15,6 +15,20 @@ info:
       permission named in `x-usi-permission`.
     - `tenant_session`: an active membership in the token's tenant, with no
       catalog permission (logout).
+
+    Protected requests are checked in this order, and the first failure
+    answers:
+
+    1. Authentication: `401` when the token is missing, invalid or expired,
+       or its session is no longer live.
+    2. Route authorization: `403 permission_denied` when the access class or
+       permission is not met. It is decided before the body is read, so a
+       caller without access never learns whether the body or an identifier
+       is valid.
+    3. Request decoding and validation: `400` or `422`.
+    4. Resource lookup: `404 resource_not_found` for an identifier that is
+       malformed, unknown or owned by another tenant. The three cases have
+       identical responses and no side effect.
 
     Access tokens are EdDSA (Ed25519) JWTs. Each request re-checks that the
     token's session is live and that its user, membership and tenant are
