@@ -1,6 +1,6 @@
 # ADR 0008: Publishing the API reference from the service
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-06
 - Deciders: USI maintainers
 - Supersedes:

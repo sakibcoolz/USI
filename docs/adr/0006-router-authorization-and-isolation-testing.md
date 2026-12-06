@@ -1,6 +1,6 @@
 # ADR 0006: Router authorization and tenant-isolation verification
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-06
 - Deciders: USI maintainers
 - Supersedes:

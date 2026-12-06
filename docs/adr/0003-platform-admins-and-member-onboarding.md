@@ -1,10 +1,11 @@
 # ADR 0003: Platform administrators and member onboarding
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-04
 - Deciders: USI maintainers
 - Supersedes:
 - Superseded by:
+- Amended by: [ADR 0005](0005-roles-and-effective-permissions.md) (tenant creation also creates the first administrator)
 
 ## Context
 
@@ -31,7 +32,7 @@ Phase 3 adds organization lifecycle and tenant member management. `docs/permissi
 ## Consequences
 
 - Platform authority is auditable as rows in one table, and it is separate from tenant data. Bootstrapping production requires database access through the migrate command. This is intended for a rare, privileged operation.
-- A tenant administrator can choose the first password of a brand-new identity. That password is shared out of band until Phase 4 adds self-service changes. For an existing identity, the administrator learns nothing and changes nothing.
+- A tenant administrator can choose the first password of a brand-new identity. That password is shared out of band. Self-service password change is not implemented yet (README, Known limitations). For an existing identity, the administrator learns nothing and changes nothing.
 - Removing `tenant:suspend` changes the published permission catalog. No release granted it, so no tenant loses access.
 - Audit entries for these operations arrive in Phase 7. Until then, lifecycle changes appear only in access logs.
 

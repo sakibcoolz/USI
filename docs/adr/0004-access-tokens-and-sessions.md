@@ -1,10 +1,11 @@
 # ADR 0004: Access tokens, sessions and platform login
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-04
 - Deciders: USI maintainers
 - Supersedes:
 - Superseded by:
+- Amended by: [ADR 0005](0005-roles-and-effective-permissions.md) (tenant requests also resolve effective permissions); [ADR 0007](0007-audit-trail-permission-cache-and-rate-limits.md) (login and refresh rate limits; the session check returns `authz_version`)
 
 ## Context
 

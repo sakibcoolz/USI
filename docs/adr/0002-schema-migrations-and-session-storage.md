@@ -1,6 +1,6 @@
 # ADR 0002: Schema migrations and session storage
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-04
 - Deciders: USI maintainers
 - Supersedes:
@@ -32,7 +32,7 @@ Phase 2 delivers the shared PostgreSQL schema, versioned migrations and developm
 - Negative: there is no automatic down migration. Reverting a release that changed the schema needs a forward repair migration, consistent with the expand-and-contract policy in `docs/deployment.md`.
 - Negative: each migration file runs in a transaction, so statements that cannot run in one (`CREATE INDEX CONCURRENTLY`) need a runner extension when first required. Phase 7 index work may need this.
 - Negative: PostgreSQL versions before 18 are unsupported.
-- Negative: the audit-log triggers also block retention deletes. Phase 7 must design a reviewed procedure, such as partition detachment or a temporarily disabled trigger inside a controlled job.
+- Negative: the audit-log triggers also block retention deletes. Retention needs a reviewed procedure, still open after ADR 0007, such as partition detachment or a temporarily disabled trigger inside a controlled job.
 - Security: refresh tokens are stored only as fixed-length digests. The partial unique index blocks concurrent refreshes in the database itself, and Phase 4 adds the service logic.
 
 ## Alternatives considered
