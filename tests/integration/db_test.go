@@ -34,6 +34,9 @@ const (
 	roleAcmeAdmin     = "40000000-0000-7000-8000-000000000001"
 	roleAcmeViewer    = "40000000-0000-7000-8000-000000000002"
 	roleGlobexAuditor = "40000000-0000-7000-8000-000000000003"
+
+	auditAcme   = "60000000-0000-7000-8000-000000000001"
+	auditGlobex = "60000000-0000-7000-8000-000000000002"
 )
 
 // freshDB creates an empty database on the server named by

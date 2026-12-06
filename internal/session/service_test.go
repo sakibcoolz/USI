@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit/audittest"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
 )
@@ -50,6 +51,7 @@ type fakeStore struct {
 	activePlat    bool
 	permissions   []string
 	permsErr      error
+	authzVersion  int64
 
 	calls   []string
 	revoked []string
@@ -124,12 +126,12 @@ func (f *fakeStore) RevokePlatformSession(_ context.Context, _ database.Executor
 	return nil
 }
 
-func (f *fakeStore) ActiveTenantSession(context.Context, database.Executor, string, string, string, time.Time) (string, error) {
+func (f *fakeStore) ActiveTenantSession(context.Context, database.Executor, string, string, string, time.Time) (string, int64, error) {
 	f.calls = append(f.calls, "active")
 	if !f.activeTenant {
-		return "", apperr.ErrNotFound
+		return "", 0, apperr.ErrNotFound
 	}
-	return tMember, nil
+	return tMember, f.authzVersion, nil
 }
 
 func (f *fakeStore) TenantPermissions(_ context.Context, _ database.Executor, tenantID, membershipID string) ([]string, error) {
@@ -146,6 +148,8 @@ func (f *fakeStore) ActivePlatformSession(context.Context, database.Executor, st
 }
 
 type harness struct {
+	audit *audittest.Recorder
+	cache *LRUCache
 	svc   *Service
 	store *fakeStore
 	pool  *fakePool
@@ -161,9 +165,11 @@ func newHarness(t *testing.T) *harness {
 		pool:  &fakePool{},
 		pw:    &fakePasswords{},
 		clock: &clock{t: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)},
+		audit: &audittest.Recorder{},
+		cache: NewLRUCache(16),
 	}
 	h.toks = newTestTokens(t, testAuth(1), h.clock)
-	svc, err := NewService(context.Background(), h.pool, h.store, h.pw, h.toks, time.Hour, h.clock.now)
+	svc, err := NewService(context.Background(), h.pool, h.store, h.pw, h.toks, time.Hour, h.clock.now, h.audit, h.cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,6 +412,56 @@ func TestLogout(t *testing.T) {
 	}
 }
 
+func TestVerifyCachesPermissionsByAuthzVersion(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	tok, _ := h.toks.Issue(TypeTenantAccess, tUser, tTenant, tSession)
+	h.store.activeTenant = true
+	h.store.authzVersion = 7
+	h.store.permissions = []string{"user:list"}
+
+	lookups := func() int {
+		n := 0
+		for _, c := range h.store.calls {
+			if strings.HasPrefix(c, "permissions:") {
+				n++
+			}
+		}
+		return n
+	}
+	for range 3 {
+		p, err := h.svc.Verify(ctx, tok)
+		if err != nil || !p.Has("user:list") {
+			t.Fatalf("Verify() = %+v, %v", p, err)
+		}
+	}
+	if got := lookups(); got != 1 {
+		t.Fatalf("permission lookups = %d, want 1 (then cached)", got)
+	}
+	// The session check still runs on every request.
+	if n := strings.Count(strings.Join(h.store.calls, ","), "active"); n != 3 {
+		t.Fatalf("session checks = %d, want 3", n)
+	}
+
+	// A permission change bumps authz_version (on any replica); the next
+	// request sees the new version in the session check and reloads.
+	h.store.authzVersion = 8
+	h.store.permissions = nil
+	p, err := h.svc.Verify(ctx, tok)
+	if err != nil || p.Has("user:list") {
+		t.Fatalf("Verify(after bump) = %+v, %v; want the revoked permission gone", p, err)
+	}
+	if got := lookups(); got != 2 {
+		t.Fatalf("permission lookups = %d, want 2", got)
+	}
+
+	// The revoked session is refused even with a warm cache.
+	h.store.activeTenant = false
+	if _, err := h.svc.Verify(ctx, tok); !errors.Is(err, apperr.ErrSessionRevoked) {
+		t.Fatalf("Verify(revoked) = %v", err)
+	}
+}
+
 func TestVerify(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -427,6 +483,8 @@ func TestVerify(t *testing.T) {
 	if last := h.store.calls[len(h.store.calls)-1]; last != "permissions:"+tTenant+":"+tMember {
 		t.Fatalf("permissions resolved with %q, want the token's tenant and session membership", last)
 	}
+	// A new authz_version misses the cache, so the store is asked again.
+	h.store.authzVersion++
 	h.store.permsErr = errors.New("boom")
 	if _, err := h.svc.Verify(ctx, tenantTok); err == nil || errors.Is(err, apperr.ErrUnauthenticated) {
 		t.Fatalf("Verify(permission lookup failure) = %v, want an internal error", err)

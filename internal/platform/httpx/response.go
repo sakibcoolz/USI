@@ -10,6 +10,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
 )
@@ -74,6 +76,12 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		// RFC 6750: tell the client which scheme to use.
 		w.Header().Set("WWW-Authenticate", `Bearer realm="usi"`)
 	}
+	var rl *apperr.RateLimitedError
+	if errors.As(err, &rl) {
+		// Whole seconds, rounded up, never below one (RFC 9110 10.2.3).
+		secs := max(int64((rl.RetryAfter+time.Second-1)/time.Second), 1)
+		w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
+	}
 	writeJSON(w, r, pub.Status, errorEnvelope{Error: pub.Body, Meta: Meta{RequestID: RequestID(r.Context())}})
 }
 
@@ -109,6 +117,7 @@ const (
 	CodeUnsupportedMediaType = "unsupported_media_type"
 	CodeInternalError        = "internal_error"
 	CodeServiceUnavailable   = "service_unavailable"
+	CodeRateLimited          = "rate_limited"
 )
 
 var internalError = ErrorBody{Code: CodeInternalError, Message: "An unexpected error occurred."}
@@ -164,6 +173,8 @@ func MapError(err error) PublicError {
 		return PublicError{http.StatusUnauthorized, ErrorBody{Code: CodeAuthRequired, Message: "Authentication is required."}}
 	case errors.Is(err, apperr.ErrPermissionDenied):
 		return PublicError{http.StatusForbidden, ErrorBody{Code: CodePermissionDenied, Message: "You do not have permission to perform this action."}}
+	case errors.Is(err, apperr.ErrRateLimited):
+		return PublicError{http.StatusTooManyRequests, ErrorBody{Code: CodeRateLimited, Message: "Too many requests. Try again later."}}
 	case errors.Is(err, apperr.ErrUnavailable):
 		return PublicError{http.StatusServiceUnavailable, ErrorBody{Code: CodeServiceUnavailable, Message: "The service is temporarily unavailable."}}
 	default:

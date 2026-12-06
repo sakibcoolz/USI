@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/principal"
@@ -79,7 +80,7 @@ func registeredRoutes(t *testing.T) []httpx.Route {
 	}
 	rt := &httpx.Router{}
 	registerRoutes(rt, handlers{health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil),
-		users: user.NewHandler(nil), roles: rbac.NewHandler(nil)})
+		users: user.NewHandler(nil), roles: rbac.NewHandler(nil), audits: audit.NewHandler(nil)})
 	return rt.Routes()
 }
 

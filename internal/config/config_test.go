@@ -175,3 +175,48 @@ func TestSecretNeverRendersValue(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadScaleDefaults(t *testing.T) {
+	cfg, err := config.Load(env(validLocal()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthzCacheSize != 10000 ||
+		cfg.RateLimitLoginIP != (config.RateLimit{Limit: 20, Window: time.Minute}) ||
+		cfg.RateLimitLoginAccount != (config.RateLimit{Limit: 10, Window: 15 * time.Minute}) ||
+		cfg.RateLimitRefreshIP != (config.RateLimit{Limit: 60, Window: time.Minute}) {
+		t.Fatalf("unexpected scale defaults: %+v", cfg)
+	}
+}
+
+func TestLoadRateLimits(t *testing.T) {
+	m := validLocal()
+	m["RATE_LIMIT_LOGIN_IP"] = "5/30s"
+	m["RATE_LIMIT_LOGIN_ACCOUNT"] = "0"
+	m["AUTHZ_CACHE_SIZE"] = "0"
+	cfg, err := config.Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RateLimitLoginIP != (config.RateLimit{Limit: 5, Window: 30 * time.Second}) {
+		t.Fatalf("login ip = %+v", cfg.RateLimitLoginIP)
+	}
+	if cfg.RateLimitLoginAccount.Enabled() || cfg.AuthzCacheSize != 0 {
+		t.Fatalf("expected disabled: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsBadRateLimits(t *testing.T) {
+	for _, v := range []string{"20", "x/1m", "-1/1m", "5/0s", "5/forever", "5/48h"} {
+		m := validLocal()
+		m["RATE_LIMIT_REFRESH_IP"] = v
+		if _, err := config.Load(env(m)); err == nil || !strings.Contains(err.Error(), "RATE_LIMIT_REFRESH_IP") {
+			t.Errorf("%q: err = %v", v, err)
+		}
+	}
+	m := validLocal()
+	m["AUTHZ_CACHE_SIZE"] = "-1"
+	if _, err := config.Load(env(m)); err == nil || !strings.Contains(err.Error(), "AUTHZ_CACHE_SIZE") {
+		t.Errorf("negative cache: err = %v", err)
+	}
+}

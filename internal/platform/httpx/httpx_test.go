@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
@@ -61,6 +62,7 @@ func TestMapError(t *testing.T) {
 		{"session revoked", apperr.ErrSessionRevoked, 401, "session_revoked"},
 		{"permission denied", apperr.ErrPermissionDenied, 403, "permission_denied"},
 		{"unavailable", apperr.ErrUnavailable, 503, "service_unavailable"},
+		{"rate limited", fmt.Errorf("login: %w", &apperr.RateLimitedError{RetryAfter: time.Second}), 429, "rate_limited"},
 		{"unknown", errors.New("pq: relation users_secret_idx violated"), 500, "internal_error"},
 	}
 	for _, tt := range tests {
@@ -97,6 +99,21 @@ func TestWriteErrorEnvelope(t *testing.T) {
 	}
 	if got.Meta.RequestID == "" || got.Meta.RequestID != rec.Header().Get(httpx.HeaderRequestID) {
 		t.Fatalf("meta.request_id = %q, header = %q; want equal and non-empty", got.Meta.RequestID, rec.Header().Get(httpx.HeaderRequestID))
+	}
+}
+
+func TestWriteErrorRetryAfter(t *testing.T) {
+	for _, tt := range []struct {
+		after time.Duration
+		want  string
+	}{{0, "1"}, {300 * time.Millisecond, "1"}, {time.Second, "1"}, {1500 * time.Millisecond, "2"}, {15 * time.Minute, "900"}} {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpx.WriteError(w, r, fmt.Errorf("x: %w", &apperr.RateLimitedError{RetryAfter: tt.after}))
+		})
+		rec := serve(h, httptest.NewRequest(http.MethodPost, "/", nil))
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != tt.want {
+			t.Errorf("%s: status %d Retry-After %q, want 429 %q", tt.after, rec.Code, rec.Header().Get("Retry-After"), tt.want)
+		}
 	}
 }
 

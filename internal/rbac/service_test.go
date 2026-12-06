@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit/audittest"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
@@ -81,6 +82,7 @@ func (f *fakeStore) CreateRole(_ context.Context, _ database.Executor, tenantID 
 	f.scope(tenantID)
 	r := Role{ID: missing, Name: in.Name, Description: in.Description}
 	f.roles[k(tenantID, r.ID)] = r
+	f.grants[k(tenantID, r.ID)] = map[string]bool{}
 	return r, nil
 }
 
@@ -254,7 +256,7 @@ func (f *fakeStore) BumpAuthzVersion(_ context.Context, _ database.Executor, ten
 func newTestService(t *testing.T) (*Service, *fakeStore) {
 	t.Helper()
 	store := newFakeStore()
-	svc, err := NewService(&fakePool{}, store)
+	svc, err := NewService(&fakePool{}, store, &audittest.Recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

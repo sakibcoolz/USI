@@ -104,3 +104,15 @@ func validateDescription(v *validate.Validator, d string) {
 
 // ValidKey reports whether key has the resource:action shape.
 func ValidKey(key string) bool { return keyPattern.MatchString(key) }
+
+// fields names the fields an update sets, for audit metadata.
+func (in UpdateRoleInput) fields() []string {
+	var out []string
+	if in.Name != nil {
+		out = append(out, "name")
+	}
+	if in.Description != nil {
+		out = append(out, "description")
+	}
+	return out
+}

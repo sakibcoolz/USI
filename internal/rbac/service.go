@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/ids"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
@@ -44,17 +45,20 @@ type Store interface {
 //     holder of it.
 //   - Every grant or assignment change bumps the tenant's authz_version in
 //     the same transaction.
+//   - Every successful change writes its audit entry in the same
+//     transaction (ADR 0007).
 type Service struct {
 	pool  database.Pool
 	store Store
+	audit audit.Writer
 }
 
 // NewService returns a Service.
-func NewService(pool database.Pool, store Store) (*Service, error) {
-	if pool == nil || store == nil {
-		return nil, errors.New("rbac: NewService requires a pool and a store")
+func NewService(pool database.Pool, store Store, aw audit.Writer) (*Service, error) {
+	if pool == nil || store == nil || aw == nil {
+		return nil, errors.New("rbac: NewService requires a pool, a store and an audit writer")
 	}
-	return &Service{pool: pool, store: store}, nil
+	return &Service{pool: pool, store: store, audit: aw}, nil
 }
 
 // CreateRole adds a role with no grants.
@@ -66,7 +70,16 @@ func (s *Service) CreateRole(ctx context.Context, p principal.Principal, in Crea
 	if err := in.validate(); err != nil {
 		return Role{}, err
 	}
-	return s.store.CreateRole(ctx, s.pool, p.TenantID, in)
+	var out Role
+	err := s.pool.InTx(ctx, func(ex database.Executor) error {
+		role, err := s.store.CreateRole(ctx, ex, p.TenantID, in)
+		if err != nil {
+			return err
+		}
+		out = role
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.RoleCreated, audit.TargetRole, role.ID, nil))
+	})
+	return out, err
 }
 
 // GetRole returns a live role.
@@ -108,7 +121,17 @@ func (s *Service) UpdateRole(ctx context.Context, p principal.Principal, id stri
 	if err := in.validate(); err != nil {
 		return Role{}, err
 	}
-	return s.store.UpdateRole(ctx, s.pool, p.TenantID, id, in)
+	var out Role
+	err := s.pool.InTx(ctx, func(ex database.Executor) error {
+		role, err := s.store.UpdateRole(ctx, ex, p.TenantID, id, in)
+		if err != nil {
+			return err
+		}
+		out = role
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.RoleUpdated, audit.TargetRole, id,
+			audit.Metadata{"fields": in.fields()}))
+	})
+	return out, err
 }
 
 // DeleteRole soft-deletes a custom role and removes it from every member.
@@ -134,7 +157,10 @@ func (s *Service) DeleteRole(ctx context.Context, p principal.Principal, id stri
 		if err := s.store.DeleteRole(ctx, ex, p.TenantID, id); err != nil {
 			return err
 		}
-		return s.store.BumpAuthzVersion(ctx, ex, p.TenantID)
+		if err := s.store.BumpAuthzVersion(ctx, ex, p.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.RoleDeleted, audit.TargetRole, id, nil))
 	})
 }
 
@@ -200,7 +226,11 @@ func (s *Service) Grant(ctx context.Context, p principal.Principal, roleID, key 
 			return err
 		}
 		out = perm
-		return s.store.BumpAuthzVersion(ctx, ex, p.TenantID)
+		if err := s.store.BumpAuthzVersion(ctx, ex, p.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.RolePermissionGranted, audit.TargetRole, roleID,
+			audit.Metadata{"permission": key}))
 	})
 	return out, err
 }
@@ -231,7 +261,11 @@ func (s *Service) Revoke(ctx context.Context, p principal.Principal, roleID, key
 		if err := s.store.Revoke(ctx, ex, p.TenantID, roleID, perm.ID); err != nil {
 			return err
 		}
-		return s.store.BumpAuthzVersion(ctx, ex, p.TenantID)
+		if err := s.store.BumpAuthzVersion(ctx, ex, p.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.RolePermissionRevoked, audit.TargetRole, roleID,
+			audit.Metadata{"permission": key}))
 	})
 }
 
@@ -297,7 +331,11 @@ func (s *Service) Assign(ctx context.Context, p principal.Principal, memberID, r
 			return err
 		}
 		out = role
-		return s.store.BumpAuthzVersion(ctx, ex, p.TenantID)
+		if err := s.store.BumpAuthzVersion(ctx, ex, p.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.MemberRoleAssigned, audit.TargetMembership, memberID,
+			audit.Metadata{"role_id": roleID}))
 	})
 	return out, err
 }
@@ -334,7 +372,11 @@ func (s *Service) Unassign(ctx context.Context, p principal.Principal, memberID,
 		if err := s.store.Unassign(ctx, ex, p.TenantID, memberID, roleID); err != nil {
 			return err
 		}
-		return s.store.BumpAuthzVersion(ctx, ex, p.TenantID)
+		if err := s.store.BumpAuthzVersion(ctx, ex, p.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.MemberRoleRevoked, audit.TargetMembership, memberID,
+			audit.Metadata{"role_id": roleID}))
 	})
 }
 

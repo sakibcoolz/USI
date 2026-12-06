@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/ids"
 	"github.com/sakibcoolz/USI/internal/pagination"
@@ -34,18 +35,31 @@ type Store interface {
 // Service owns tenant policy. Lifecycle operations require a platform
 // administrator (ADR 0003); current-tenant operations act only on the
 // principal's own tenant.
+//
+// Every successful change writes its audit entry, in the tenant's history,
+// in the same transaction (ADR 0007).
 type Service struct {
 	pool   database.Pool
 	store  Store
 	hasher auth.Hasher
+	audit  audit.Writer
 }
 
 // NewService returns a Service.
-func NewService(pool database.Pool, store Store, hasher auth.Hasher) (*Service, error) {
-	if pool == nil || store == nil || hasher == nil {
-		return nil, errors.New("tenant: NewService requires a pool, a store and a hasher")
+func NewService(pool database.Pool, store Store, hasher auth.Hasher, aw audit.Writer) (*Service, error) {
+	if pool == nil || store == nil || hasher == nil || aw == nil {
+		return nil, errors.New("tenant: NewService requires a pool, a store, a hasher and an audit writer")
 	}
-	return &Service{pool: pool, store: store, hasher: hasher}, nil
+	return &Service{pool: pool, store: store, hasher: hasher, audit: aw}, nil
+}
+
+// entry attributes a tenant change to p: a platform administrator acts on
+// the tenant from outside, a member from inside.
+func entry(p principal.Principal, tenantID, event string, md audit.Metadata) audit.Entry {
+	if p.PlatformAdmin {
+		return audit.ByPlatformAdmin(p, tenantID, event, audit.TargetTenant, tenantID, md)
+	}
+	return audit.ByPrincipal(p, event, audit.TargetTenant, tenantID, md)
 }
 
 // Create creates an active tenant with its system administrator role and
@@ -77,7 +91,7 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 		if err != nil {
 			return err
 		}
-		userID, err := user.EnsureIdentity(ctx, ex, s.store, in.Admin.Email, hash)
+		userID, created, err := user.EnsureIdentity(ctx, ex, s.store, in.Admin.Email, hash)
 		if err != nil {
 			return err
 		}
@@ -89,7 +103,10 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 			return err
 		}
 		out = t
-		return nil
+		return s.audit.Record(ctx, ex, entry(p, t.ID, audit.TenantCreated, audit.Metadata{
+			"code": t.Code, "system_role_id": roleID,
+			"admin_user_id": userID, "admin_membership_id": membershipID, "admin_identity_created": created,
+		}))
 	})
 	return out, err
 }
@@ -128,7 +145,7 @@ func (s *Service) Rename(ctx context.Context, p principal.Principal, id, name st
 	if err := p.RequirePlatformAdmin(); err != nil {
 		return Tenant{}, err
 	}
-	return s.rename(ctx, id, name)
+	return s.rename(ctx, p, id, name)
 }
 
 // Suspend suspends an active tenant and revokes all of its sessions in the
@@ -150,7 +167,7 @@ func (s *Service) Suspend(ctx context.Context, p principal.Principal, id string)
 			return err
 		}
 		out = t
-		return nil
+		return s.audit.Record(ctx, ex, entry(p, id, audit.TenantUpdated, audit.Metadata{"status": StatusSuspended}))
 	})
 	return out, err
 }
@@ -164,7 +181,16 @@ func (s *Service) Reactivate(ctx context.Context, p principal.Principal, id stri
 	if !ids.IsUUID(id) {
 		return Tenant{}, apperr.ErrNotFound
 	}
-	return s.store.Transition(ctx, s.pool, id, StatusSuspended, StatusActive)
+	var out Tenant
+	err := s.pool.InTx(ctx, func(ex database.Executor) error {
+		t, err := s.store.Transition(ctx, ex, id, StatusSuspended, StatusActive)
+		if err != nil {
+			return err
+		}
+		out = t
+		return s.audit.Record(ctx, ex, entry(p, id, audit.TenantUpdated, audit.Metadata{"status": StatusActive}))
+	})
+	return out, err
 }
 
 // GetCurrent returns the principal's own tenant.
@@ -180,10 +206,10 @@ func (s *Service) RenameCurrent(ctx context.Context, p principal.Principal, name
 	if err := p.RequireTenant("tenant:update"); err != nil {
 		return Tenant{}, err
 	}
-	return s.rename(ctx, p.TenantID, name)
+	return s.rename(ctx, p, p.TenantID, name)
 }
 
-func (s *Service) rename(ctx context.Context, id, name string) (Tenant, error) {
+func (s *Service) rename(ctx context.Context, p principal.Principal, id, name string) (Tenant, error) {
 	if !ids.IsUUID(id) {
 		return Tenant{}, apperr.ErrNotFound
 	}
@@ -193,5 +219,14 @@ func (s *Service) rename(ctx context.Context, id, name string) (Tenant, error) {
 	if err := v.Err(); err != nil {
 		return Tenant{}, err
 	}
-	return s.store.Rename(ctx, s.pool, id, name)
+	var out Tenant
+	err := s.pool.InTx(ctx, func(ex database.Executor) error {
+		t, err := s.store.Rename(ctx, ex, id, name)
+		if err != nil {
+			return err
+		}
+		out = t
+		return s.audit.Record(ctx, ex, entry(p, id, audit.TenantUpdated, audit.Metadata{"fields": []string{"name"}}))
+	})
+	return out, err
 }

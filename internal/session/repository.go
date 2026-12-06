@@ -254,13 +254,17 @@ func (Repository) RevokePlatformSession(ctx context.Context, ex database.Executo
 	return nil
 }
 
-// ActiveTenantSession returns the membership ID when the session is live
-// and its user, membership and tenant are active. Otherwise it returns
-// apperr.ErrNotFound. It runs on every authenticated tenant request.
-func (Repository) ActiveTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, userID string, now time.Time) (string, error) {
-	var membershipID string
+// ActiveTenantSession returns the membership ID and the tenant's current
+// authz_version when the session is live and its user, membership and
+// tenant are active. Otherwise it returns apperr.ErrNotFound. It runs on
+// every authenticated tenant request.
+func (Repository) ActiveTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, userID string, now time.Time) (string, int64, error) {
+	var (
+		membershipID string
+		version      int64
+	)
 	err := ex.QueryRowContext(ctx, `
-		SELECT s.tenant_user_id
+		SELECT s.tenant_user_id, t.authz_version
 		FROM sessions s
 		JOIN users u         ON u.id = s.user_id
 		JOIN tenant_users tu ON tu.tenant_id = s.tenant_id AND tu.id = s.tenant_user_id
@@ -269,14 +273,14 @@ func (Repository) ActiveTenantSession(ctx context.Context, ex database.Executor,
 		  AND s.revoked_at IS NULL AND s.expires_at > $4
 		  AND u.status = 'active'
 		  AND tu.status = 'active' AND tu.deleted_at IS NULL
-		  AND t.status = 'active'`, tenantID, sessionID, userID, now).Scan(&membershipID)
+		  AND t.status = 'active'`, tenantID, sessionID, userID, now).Scan(&membershipID, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", apperr.ErrNotFound
+		return "", 0, apperr.ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("check session: %w", err)
+		return "", 0, fmt.Errorf("check session: %w", err)
 	}
-	return membershipID, nil
+	return membershipID, version, nil
 }
 
 // TenantPermissions delegates to rbac.Repository.EffectivePermissions.

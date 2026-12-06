@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Sentinel error classes. Classify with errors.Is.
@@ -27,7 +28,23 @@ var (
 	ErrPermissionDenied = errors.New("permission denied")
 	// ErrUnavailable means a required dependency cannot serve requests.
 	ErrUnavailable = errors.New("service unavailable")
+	// ErrRateLimited means the caller exceeded a request limit. It is
+	// wrapped by *RateLimitedError, which says when to retry.
+	ErrRateLimited = errors.New("rate limited")
 )
+
+// RateLimitedError carries how long the caller should wait. It matches
+// ErrRateLimited through errors.Is.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("%s: retry after %s", ErrRateLimited, e.RetryAfter)
+}
+
+// Unwrap lets errors.Is(err, ErrRateLimited) succeed.
+func (e *RateLimitedError) Unwrap() error { return ErrRateLimited }
 
 // Refinements of ErrUnauthenticated. Each matches ErrUnauthenticated through
 // errors.Is, so callers that only care about "not authenticated" still work.

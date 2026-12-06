@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -35,6 +35,12 @@ info:
     active, so revocation and suspension apply immediately. Tenant tokens and
     platform tokens are different token types and are never interchangeable.
 
+    Successful changes to tenants, members, roles, grants and assignments,
+    and login, refresh and logout events, are recorded in an append-only
+    audit log in the same transaction as the change (ADR 0007). Login and
+    refresh are rate limited across all replicas (`429 rate_limited` with
+    `Retry-After`).
+
     Health endpoints live outside the versioned base path `/api/v1`.
   license:
     name: Proprietary
@@ -63,6 +69,11 @@ tags:
       or who holds it, requires the caller to hold every permission involved.
   - name: Member roles
     description: Roles assigned to a member, and the member's effective permissions.
+  - name: Audit
+    description: |
+      The caller's organization's audit history, newest first. Entries are
+      append-only and never contain passwords, password hashes, tokens or
+      authorization headers.
 paths:
   /health/live:
     get:
@@ -146,6 +157,7 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/auth/refresh:
     post:
       operationId: refreshTokens
@@ -177,6 +189,7 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/auth/logout:
     post:
       operationId: logout
@@ -217,6 +230,7 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/platform/auth/refresh:
     post:
       operationId: platformRefreshTokens
@@ -241,6 +255,7 @@ paths:
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/platform/auth/logout:
     post:
       operationId: platformLogout
@@ -866,6 +881,77 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/audit-logs:
+    get:
+      operationId: listAuditLogs
+      summary: List the organization's audit history
+      description: |
+        Entries of the caller's organization, newest first (`created_at` then
+        `id`, descending). Platform-level events, such as platform logins,
+        are not tenant history and are never listed. Filters are combined
+        with AND; `since` is inclusive and `until` exclusive.
+      tags: [Audit]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: audit:list
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: event
+          in: query
+          required: false
+          description: Exact event name, such as `role.permission_granted`.
+          schema: { type: string, maxLength: 100, pattern: "^[a-z_]+(\\.[a-z_]+)+$" }
+        - name: actor_user_id
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ID" }
+        - name: target_type
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/AuditTargetType" }
+        - name: target_id
+          in: query
+          required: false
+          description: Requires `target_type`.
+          schema: { type: string, maxLength: 100 }
+        - name: since
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Timestamp" }
+        - name: until
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Timestamp" }
+      responses:
+        "200":
+          description: One page of audit entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogListResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/v1/audit-logs/{audit_log_id}:
+    parameters:
+      - $ref: "#/components/parameters/AuditLogID"
+    get:
+      operationId: getAuditLog
+      summary: Read one audit entry
+      tags: [Audit]
+      security: [{ bearerAuth: [] }]
+      x-usi-access: tenant_member
+      x-usi-permission: audit:read
+      responses:
+        "200":
+          description: The audit entry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 components:
   securitySchemes:
     bearerAuth:
@@ -904,6 +990,12 @@ components:
       required: true
       description: A catalog key such as `user:read`.
       schema: { type: string, pattern: "^[a-z][a-z_]*:[a-z][a-z_]*$" }
+    AuditLogID:
+      name: audit_log_id
+      in: path
+      required: true
+      description: Audit entry ID in the caller's tenant. Unknown, malformed, platform-level and other-tenant IDs all return 404.
+      schema: { type: string }
     MemberID:
       name: member_id
       in: path
@@ -1287,6 +1379,51 @@ components:
       properties:
         data: { $ref: "#/components/schemas/EffectivePermissions" }
         meta: { $ref: "#/components/schemas/Meta" }
+    AuditTargetType:
+      type: string
+      enum: [tenant, user, membership, role, session]
+    AuditLog:
+      type: object
+      additionalProperties: false
+      required: [id, event, schema_version, actor_user_id, actor_membership_id, target_type, target_id, request_id, outcome, metadata, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/ID" }
+        event:
+          type: string
+          description: Dotted past-tense event name. See docs/events.md.
+          examples: [member.role_assigned]
+        schema_version: { type: integer, minimum: 1 }
+        actor_user_id:
+          description: The acting identity. Null when there is none, such as a failed login by a non-member.
+          oneOf: [{ $ref: "#/components/schemas/ID" }, { type: "null" }]
+        actor_membership_id:
+          description: The acting membership. Null for platform administrators.
+          oneOf: [{ $ref: "#/components/schemas/ID" }, { type: "null" }]
+        target_type:
+          oneOf: [{ $ref: "#/components/schemas/AuditTargetType" }, { type: "null" }]
+        target_id: { type: [string, "null"] }
+        request_id: { type: [string, "null"] }
+        outcome: { type: string, enum: [success, failure] }
+        metadata:
+          type: object
+          description: Safe structured context, such as a permission key or a new status. Never contains credentials.
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    AuditLogResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data: { $ref: "#/components/schemas/AuditLog" }
+        meta: { $ref: "#/components/schemas/Meta" }
+    AuditLogListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AuditLog" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
     HealthStatus:
       type: object
       additionalProperties: false
@@ -1408,6 +1545,21 @@ components:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
           example:
             error: { code: unsupported_media_type, message: Content-Type must be application/json. }
+            meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
+    RateLimited:
+      description: |
+        Too many login or refresh attempts from this client or for this
+        account in the current window. Limits are shared by all replicas.
+        Retry after the number of seconds in `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds until the current window ends.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error: { code: rate_limited, message: Too many requests. Try again later. }
             meta: { request_id: 4f1c2a9e8b7d6c5f4e3d2c1b0a998877 }
     InternalError:
       description: Unexpected server failure. Details are logged server-side only.

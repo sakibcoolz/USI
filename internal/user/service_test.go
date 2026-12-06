@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit/audittest"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
@@ -129,7 +130,7 @@ func admin(perms ...string) principal.Principal {
 func newTestService(t *testing.T) (*Service, *fakeStore, *fakeHasher, *fakePool) {
 	t.Helper()
 	store, hasher, pool := newFakeStore(), &fakeHasher{}, &fakePool{}
-	svc, err := NewService(pool, store, hasher)
+	svc, err := NewService(pool, store, hasher, &audittest.Recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

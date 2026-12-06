@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/ids"
 	"github.com/sakibcoolz/USI/internal/pagination"
@@ -41,18 +42,22 @@ type IdentityStore interface {
 // Global identities are never deleted here, and their credentials never
 // change here: adding an existing identity preserves its password and its
 // other memberships.
+//
+// Every successful change writes its audit entry in the same transaction
+// (ADR 0007).
 type Service struct {
 	pool   database.Pool
 	store  Store
 	hasher auth.Hasher
+	audit  audit.Writer
 }
 
 // NewService returns a Service.
-func NewService(pool database.Pool, store Store, hasher auth.Hasher) (*Service, error) {
-	if pool == nil || store == nil || hasher == nil {
-		return nil, errors.New("user: NewService requires a pool, a store and a hasher")
+func NewService(pool database.Pool, store Store, hasher auth.Hasher, aw audit.Writer) (*Service, error) {
+	if pool == nil || store == nil || hasher == nil || aw == nil {
+		return nil, errors.New("user: NewService requires a pool, a store, a hasher and an audit writer")
 	}
-	return &Service{pool: pool, store: store, hasher: hasher}, nil
+	return &Service{pool: pool, store: store, hasher: hasher, audit: aw}, nil
 }
 
 // Create adds a person to the principal's tenant.
@@ -80,12 +85,21 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 
 	var out Member
 	err = s.pool.InTx(ctx, func(ex database.Executor) error {
-		userID, err := EnsureIdentity(ctx, ex, s.store, in.Email, hash)
+		userID, created, err := EnsureIdentity(ctx, ex, s.store, in.Email, hash)
 		if err != nil {
 			return err
 		}
 		out, err = s.store.CreateMembership(ctx, ex, p.TenantID, userID, in.Status)
-		return err
+		if err != nil {
+			return err
+		}
+		if created {
+			if err := s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.UserCreated, audit.TargetUser, userID, nil)); err != nil {
+				return err
+			}
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.MembershipCreated, audit.TargetMembership, out.ID,
+			audit.Metadata{"user_id": userID, "status": out.Status}))
 	})
 	return out, err
 }
@@ -93,23 +107,24 @@ func (s *Service) Create(ctx context.Context, p principal.Principal, in CreateIn
 // EnsureIdentity returns the identity for a normalized email, creating it
 // with hash when absent. An existing identity is returned unchanged. A
 // concurrent creator winning the insert is handled by looking up the
-// identity it committed. Tenant bootstrap uses it too.
-func EnsureIdentity(ctx context.Context, ex database.Executor, store IdentityStore, email, hash string) (string, error) {
+// identity it committed. created reports whether this call created it.
+// Tenant bootstrap uses it too.
+func EnsureIdentity(ctx context.Context, ex database.Executor, store IdentityStore, email, hash string) (id string, created bool, err error) {
 	if id, found, err := store.FindIdentity(ctx, ex, email); err != nil || found {
-		return id, err
+		return id, false, err
 	}
-	id, created, err := store.CreateIdentity(ctx, ex, email, hash)
+	id, created, err = store.CreateIdentity(ctx, ex, email, hash)
 	if err != nil || created {
-		return id, err
+		return id, created, err
 	}
 	id, found, err := store.FindIdentity(ctx, ex, email)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if !found {
-		return "", errors.New("user: identity vanished after conflicting insert")
+		return "", false, errors.New("user: identity vanished after conflicting insert")
 	}
-	return id, nil
+	return id, false, nil
 }
 
 // Get returns a live member of the principal's tenant.
@@ -165,7 +180,11 @@ func (s *Service) UpdateStatus(ctx context.Context, p principal.Principal, id, s
 		}
 		var err error
 		out, err = s.store.UpdateStatus(ctx, ex, p.TenantID, id, status)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.MembershipUpdated, audit.TargetMembership, id,
+			audit.Metadata{"status": status}))
 	})
 	return out, err
 }
@@ -188,6 +207,9 @@ func (s *Service) Remove(ctx context.Context, p principal.Principal, id string) 
 		if err := s.store.SoftDelete(ctx, ex, p.TenantID, id); err != nil {
 			return err
 		}
-		return s.store.RevokeSessions(ctx, ex, p.TenantID, id, "membership_ended")
+		if err := s.store.RevokeSessions(ctx, ex, p.TenantID, id, "membership_ended"); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.MembershipDeleted, audit.TargetMembership, id, nil))
 	})
 }
