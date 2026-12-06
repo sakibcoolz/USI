@@ -29,7 +29,9 @@ Each protected route declares one permission using `resource:action` form. Effec
 - All tenant repositories require tenant ID explicitly.
 - SQL predicates, joins, counts and writes are tenant scoped.
 - Composite constraints prevent relationships across tenants.
-- Integration tests exercise read, list, update, delete and assignment attacks between two tenants.
+- The router enforces each route's access class and permission before the handler reads the request; services check again (ADR 0006).
+- A static test rejects repository SQL that touches a tenant-owned table without `tenant_id`.
+- Integration tests exercise read, list, filter, update, delete, assignment and forged-selector attacks between two tenants on every route, and check for side effects.
 - Logs and metrics must not leak data from another tenant.
 
 ## Application security

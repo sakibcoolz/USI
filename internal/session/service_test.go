@@ -48,6 +48,8 @@ type fakeStore struct {
 	refresh       map[string]RefreshState // key: digest
 	activeTenant  bool
 	activePlat    bool
+	permissions   []string
+	permsErr      error
 
 	calls   []string
 	revoked []string
@@ -128,6 +130,11 @@ func (f *fakeStore) ActiveTenantSession(context.Context, database.Executor, stri
 		return "", apperr.ErrNotFound
 	}
 	return tMember, nil
+}
+
+func (f *fakeStore) TenantPermissions(_ context.Context, _ database.Executor, tenantID, membershipID string) ([]string, error) {
+	f.calls = append(f.calls, "permissions:"+tenantID+":"+membershipID)
+	return f.permissions, f.permsErr
 }
 
 func (f *fakeStore) ActivePlatformSession(context.Context, database.Executor, string, string, time.Time) error {
@@ -409,13 +416,22 @@ func TestVerify(t *testing.T) {
 		t.Fatalf("Verify(revoked tenant session) = %v", err)
 	}
 	h.store.activeTenant = true
+	h.store.permissions = []string{"role:read", "user:list"}
 	p, err := h.svc.Verify(ctx, tenantTok)
 	if err != nil || p.TenantID != tTenant || p.MembershipID != tMember || p.SessionID != tSession || p.PlatformAdmin {
 		t.Fatalf("Verify(tenant) = %+v, %v", p, err)
 	}
-	if p.Has("user:list") {
-		t.Fatal("tenant principal carries permissions before Phase 5")
+	if !p.Has("user:list") || !p.Has("role:read") || p.Has("user:create") {
+		t.Fatalf("Verify(tenant) permissions = %+v, want exactly role:read and user:list", p)
 	}
+	if last := h.store.calls[len(h.store.calls)-1]; last != "permissions:"+tTenant+":"+tMember {
+		t.Fatalf("permissions resolved with %q, want the token's tenant and session membership", last)
+	}
+	h.store.permsErr = errors.New("boom")
+	if _, err := h.svc.Verify(ctx, tenantTok); err == nil || errors.Is(err, apperr.ErrUnauthenticated) {
+		t.Fatalf("Verify(permission lookup failure) = %v, want an internal error", err)
+	}
+	h.store.permsErr = nil
 
 	if _, err := h.svc.Verify(ctx, platformTok); !errors.Is(err, apperr.ErrSessionRevoked) {
 		t.Fatalf("Verify(revoked platform session) = %v", err)

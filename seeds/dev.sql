@@ -9,13 +9,14 @@
 --
 -- Fixture map:
 --
---   tenant acme   (active)    alice: admin          bob:   viewer
---   tenant globex (active)    alice: auditor        carol: member_manager
+--   tenant acme   (active)    alice: admin, Administrator (system)   bob:   viewer
+--   tenant globex (active)    alice: auditor                         carol: member_manager, Administrator (system)
 --   platform administrator    ops (no tenant memberships)
 --
--- alice is the shared user. The two tenants' roles grant non-overlapping
--- permission sets: acme roles cover tenant, role and grant management;
--- globex roles cover member and audit access.
+-- alice is the shared user. The two tenants' custom roles grant
+-- non-overlapping permission sets: acme roles cover tenant, role and grant
+-- management; globex roles cover member and audit access. Each tenant also
+-- has its system role (ADR 0005), which grants every permission.
 
 INSERT INTO tenants (id, code, name, status) VALUES
     ('10000000-0000-7000-8000-000000000001', 'acme',   'Acme Corporation', 'active'),
@@ -89,4 +90,28 @@ INSERT INTO user_roles (tenant_id, tenant_user_id, role_id) VALUES
     ('10000000-0000-7000-8000-000000000001', '30000000-0000-7000-8000-000000000002', '40000000-0000-7000-8000-000000000002'), -- bob: acme viewer
     ('10000000-0000-7000-8000-000000000002', '30000000-0000-7000-8000-000000000003', '40000000-0000-7000-8000-000000000003'), -- alice: globex auditor
     ('10000000-0000-7000-8000-000000000002', '30000000-0000-7000-8000-000000000004', '40000000-0000-7000-8000-000000000004')  -- carol: globex member_manager
+ON CONFLICT DO NOTHING;
+
+-- System roles (ADR 0005). If migration 0007 already created one for a
+-- seeded tenant, the fixed-ID insert is skipped and the existing role is
+-- used below.
+INSERT INTO roles (id, tenant_id, name, description, is_system) VALUES
+    ('40000000-0000-7000-8000-000000000005', '10000000-0000-7000-8000-000000000001', 'Administrator', 'Built-in role holding every tenant permission', true),
+    ('40000000-0000-7000-8000-000000000006', '10000000-0000-7000-8000-000000000002', 'Administrator', 'Built-in role holding every tenant permission', true)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO role_permissions (tenant_id, role_id, permission_id)
+SELECT r.tenant_id, r.id, p.id
+FROM roles r CROSS JOIN permissions p
+WHERE r.is_system
+  AND r.tenant_id IN ('10000000-0000-7000-8000-000000000001', '10000000-0000-7000-8000-000000000002')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO user_roles (tenant_id, tenant_user_id, role_id)
+SELECT r.tenant_id, a.member_id, r.id
+FROM (VALUES
+    ('10000000-0000-7000-8000-000000000001'::uuid, '30000000-0000-7000-8000-000000000001'::uuid), -- alice: acme Administrator
+    ('10000000-0000-7000-8000-000000000002'::uuid, '30000000-0000-7000-8000-000000000004'::uuid)  -- carol: globex Administrator
+) AS a (tenant_id, member_id)
+JOIN roles r ON r.tenant_id = a.tenant_id AND r.is_system
 ON CONFLICT DO NOTHING;

@@ -96,7 +96,7 @@ Contract: `api/openapi.yaml`. Design: [ADR 0004](adr/0004-access-tokens-and-sess
 
 Contract: `api/openapi.yaml`. Policy: [ADR 0003](adr/0003-platform-admins-and-member-onboarding.md).
 
-- **Platform tenants** (`/api/v1/platform/tenants`, `platform_admin`): create, read, list (optional `status` filter) and rename any tenant. `POST …/{tenant_id}/suspend` and `…/reactivate` change status. Suspension also revokes the tenant's active sessions. A transition from the wrong state returns `409 conflict`. A duplicate `code` returns `409`.
+- **Platform tenants** (`/api/v1/platform/tenants`, `platform_admin`): create (with a first administrator, see below), read, list (optional `status` filter) and rename any tenant. `POST …/{tenant_id}/suspend` and `…/reactivate` change status. Suspension also revokes the tenant's active sessions. A transition from the wrong state returns `409 conflict`. A duplicate `code` returns `409`.
 - **Current tenant** (`/api/v1/tenant`, `tenant:read` / `tenant:update`): the caller's own tenant, taken from the verified principal. Only `name` can change.
 - **Members** (`/api/v1/users`, `user:*`): resources are memberships. `id` is the membership ID and `user_id` is the global identity.
   - `POST` takes `email`, an initial `password` (12 characters to 72 bytes) and an optional `status` (`active` or `inactive`). Email is trimmed and lower-cased.
@@ -107,6 +107,34 @@ Contract: `api/openapi.yaml`. Policy: [ADR 0003](adr/0003-platform-admins-and-me
   - `DELETE` soft-deletes the membership, revokes its sessions and returns `204`. The identity and its other memberships are unchanged.
 - **Tenant input:** tenant identifiers in the query, headers or body never select a tenant. Unknown query parameters and headers are ignored. Unknown body fields return `400 invalid_json`.
 - **Not found:** identifiers that are malformed, unknown or belong to another tenant all return `404 resource_not_found`, with no side effect.
+
+## Roles and permissions
+
+Contract: `api/openapi.yaml`. Policy: [ADR 0005](adr/0005-roles-and-effective-permissions.md).
+
+- **Catalog:** `GET /api/v1/permissions` lists every grantable key.
+- **Roles** (`/api/v1/roles`, `role:*`): create (`name` up to 100 characters, optional `description` up to 500), list (paginated), read, rename or describe (`PATCH`, at least one field) and delete. Names are unique per tenant, ignoring case. Deleting a role removes it from every member. `is_system` marks the built-in `Administrator` role, which is read-only (`409`).
+- **Grants** (`/api/v1/roles/{role_id}/permissions`): `GET` lists them, `POST {permission}` grants one (`201`), and `DELETE …/{permission_key}` revokes one (`204`).
+  - A duplicate grant is `409`.
+  - A key that is not in the catalog is `422` on grant and `404` on revoke.
+  - The caller must hold the key, or the response is `403`.
+- **Member roles** (`/api/v1/users/{member_id}/roles`): `GET` lists them, `POST {role_id}` assigns one (`201`), and `DELETE …/{role_id}` unassigns one (`204`).
+  - A duplicate assignment is `409`.
+  - The caller must hold every permission the role grants, or the response is `403`.
+  - Removing the last active administrator is `409`. The same applies to `PATCH status=inactive` and `DELETE` on the member.
+- **Effective permissions:** `GET /api/v1/users/{member_id}/permissions` returns `{member_id, permissions}`, sorted.
+- **Tenant creation** (`POST /api/v1/platform/tenants`) requires `admin: {email, password}` and creates the tenant, its system role and its first administrator in one transaction.
+
+## Order of checks
+
+Protected requests are checked in this order, and the first failure answers ([ADR 0006](adr/0006-router-authorization-and-isolation-testing.md)):
+
+1. **Authentication:** `401`.
+2. **Route authorization:** `403 permission_denied`, decided before the body is read.
+3. **Decoding and validation:** `400` or `422`.
+4. **Resource lookup:** `404 resource_not_found`. Malformed, unknown and foreign identifiers get identical responses and cause no side effect.
+
+Tenant values in headers or query parameters are ignored. Tenant fields in a body are unknown fields (`400 invalid_json`).
 
 ## Idempotency and concurrency
 

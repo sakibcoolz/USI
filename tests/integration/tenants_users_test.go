@@ -27,14 +27,17 @@ import (
 
 const userOps = "20000000-0000-7000-8000-000000000004"
 
-// testPrincipalHeader selects a fixture principal. Phase 4 replaces it with
-// bearer tokens; until then it stands in for verified authentication state.
+// testPrincipalHeader selects a fixture principal. These Phase 3 service
+// tests use a stub authenticator with declared permissions, so they can
+// test service policy independently of role fixtures. The production
+// authenticator and real tokens are exercised in auth_test.go, rbac_test.go
+// and isolation_test.go.
 const testPrincipalHeader = "X-Test-Principal"
 
 var memberPermissions = []string{"user:create", "user:read", "user:list", "user:update", "user:delete"}
 
-// principals are built from seed fixtures. Permissions are declared here
-// rather than resolved from roles, which Phase 6 adds.
+// principals are built from seed fixtures. Permissions are declared here,
+// not resolved from roles; the router still enforces them (ADR 0006).
 var principals = map[string]principal.Principal{
 	"alice@acme":   principal.ForTenant(userAlice, tenantAcme, memberAliceAcme, append([]string{"tenant:read", "tenant:update"}, memberPermissions...)...),
 	"alice@globex": principal.ForTenant(userAlice, tenantGlobex, memberAliceGlobex, memberPermissions...),
@@ -56,7 +59,7 @@ func newAPI(t *testing.T, db *sql.DB) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{})
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,10 +282,17 @@ func TestDuplicateRequests(t *testing.T) {
 	a.mustCall(http.StatusConflict, "alice@acme", http.MethodPost, "/api/v1/users",
 		map[string]any{"email": "bob@example.com", "password": "whatever-password"})
 
-	tenantBody := map[string]any{"code": "initech", "name": "Initech"}
+	tenantBody := newTenantBody("initech", "Initech")
 	a.mustCall(http.StatusCreated, "ops", http.MethodPost, "/api/v1/platform/tenants", tenantBody)
 	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", tenantBody)
-	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", map[string]any{"code": "acme", "name": "Other"})
+	a.mustCall(http.StatusConflict, "ops", http.MethodPost, "/api/v1/platform/tenants", newTenantBody("acme", "Other"))
+}
+
+// newTenantBody is a platform tenant-creation body with a first
+// administrator (ADR 0005).
+func newTenantBody(code, name string) map[string]any {
+	return map[string]any{"code": code, "name": name,
+		"admin": map[string]any{"email": "root@" + code + ".example", "password": "bootstrap-password"}}
 }
 
 func TestInvalidStatus(t *testing.T) {
@@ -543,12 +553,12 @@ func TestCurrentTenant(t *testing.T) {
 func TestPlatformTenantLifecycle(t *testing.T) {
 	a := newAPI(t, seededDB(t))
 	created := decode[tenantDTO](t, a.mustCall(http.StatusCreated, "ops", http.MethodPost, "/api/v1/platform/tenants",
-		map[string]any{"code": "initech", "name": "Initech"}).Data)
+		newTenantBody("initech", "Initech")).Data)
 	if created.Status != "active" {
 		t.Fatalf("created tenant = %+v", created)
 	}
 	a.mustCall(http.StatusUnprocessableEntity, "ops", http.MethodPost, "/api/v1/platform/tenants",
-		map[string]any{"code": "Bad Code", "name": "Bad"})
+		newTenantBody("Bad Code", "Bad"))
 
 	base := "/api/v1/platform/tenants/" + tenantAcme
 	renamed := decode[tenantDTO](t, a.mustCall(http.StatusOK, "ops", http.MethodPatch, base, map[string]any{"name": "Acme Holdings"}).Data)

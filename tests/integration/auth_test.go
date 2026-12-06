@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/platformadmin"
+	"github.com/sakibcoolz/USI/internal/rbac"
 	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
 	"github.com/sakibcoolz/USI/internal/user"
@@ -43,6 +45,7 @@ type authAPI struct {
 	db      *sql.DB
 	handler http.Handler
 	tokens  *session.AccessTokens
+	routes  []httpx.Route
 }
 
 func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
@@ -70,7 +73,7 @@ func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{})
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +86,14 @@ func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
 	sh.Routes(rt)
 	tenant.NewHandler(tenants).Routes(rt)
 	user.NewHandler(users).Routes(rt)
-	return &authAPI{t: t, db: db, handler: rt.Handler(), tokens: tokens}
+	roles, err := rbac.NewService(pool, rbac.Repository{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbac.NewHandler(roles).Routes(rt)
+	// The same middleware chain as cmd/api, so error bodies carry request IDs.
+	h := httpx.Chain(rt.Handler(), httpx.WithRequestID(slog.New(slog.DiscardHandler)), httpx.WithAccessLog, httpx.WithRecovery)
+	return &authAPI{t: t, db: db, handler: h, tokens: tokens, routes: rt.Routes()}
 }
 
 type tokenBody struct {
@@ -100,6 +110,7 @@ type tokenBody struct {
 type authResponse struct {
 	Status int
 	Header http.Header
+	Body   []byte
 	Data   json.RawMessage `json:"data"`
 	Error  struct {
 		Code string `json:"code"`
@@ -108,8 +119,9 @@ type authResponse struct {
 
 func (a *authAPI) do(method, path, bearer string, body any) authResponse {
 	a.t.Helper()
-	var raw []byte
-	if body != nil {
+	// A []byte body is sent as is, so tests can send malformed JSON.
+	raw, isRaw := body.([]byte)
+	if body != nil && !isRaw {
 		var err error
 		if raw, err = json.Marshal(body); err != nil {
 			a.t.Fatal(err)
@@ -122,7 +134,7 @@ func (a *authAPI) do(method, path, bearer string, body any) authResponse {
 	}
 	rec := httptest.NewRecorder()
 	a.handler.ServeHTTP(rec, req)
-	res := authResponse{Status: rec.Code, Header: rec.Header()}
+	res := authResponse{Status: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes()}
 	if rec.Body.Len() > 0 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			a.t.Fatalf("%s %s: decode %q: %v", method, path, rec.Body.String(), err)
@@ -206,9 +218,10 @@ func TestLoginIssuesTenantBoundCredentials(t *testing.T) {
 		t.Fatalf("globex tokens = %+v", globex)
 	}
 
-	// Logout is the one tenant route that needs no permission. Tenant
-	// principals carry none until Phase 5, so others answer 403.
-	a.expect(a.do(http.MethodGet, "/api/v1/tenant", tok.AccessToken, nil), http.StatusForbidden, "permission_denied")
+	// Permissions come from alice's roles in acme (ADR 0005).
+	if res := a.do(http.MethodGet, "/api/v1/tenant", tok.AccessToken, nil); res.Status != http.StatusOK {
+		t.Fatalf("GET /api/v1/tenant = %d %s, want 200", res.Status, res.Error.Code)
+	}
 	if res := a.do(http.MethodPost, "/api/v1/auth/logout", tok.AccessToken, nil); res.Status != http.StatusNoContent {
 		t.Fatalf("logout = %d %s", res.Status, res.Error.Code)
 	}

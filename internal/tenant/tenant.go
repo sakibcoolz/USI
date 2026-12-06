@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakibcoolz/USI/internal/auth"
+	"github.com/sakibcoolz/USI/internal/user"
 	"github.com/sakibcoolz/USI/internal/validate"
 )
 
@@ -32,10 +34,19 @@ type Tenant struct {
 	UpdatedAt time.Time
 }
 
-// CreateInput is a platform request to create a tenant.
+// CreateInput is a platform request to create a tenant and its first
+// administrator (ADR 0005).
 type CreateInput struct {
-	Code string
-	Name string
+	Code  string
+	Name  string
+	Admin AdminInput
+}
+
+// AdminInput identifies the tenant's first administrator. An existing
+// identity keeps its password; Password is then only validated.
+type AdminInput struct {
+	Email    string
+	Password string
 }
 
 // ListFilter narrows a platform tenant listing. Empty fields do not filter.
@@ -49,7 +60,11 @@ func validateName(v *validate.Validator, name string) {
 }
 
 func (in CreateInput) normalized() CreateInput {
-	return CreateInput{Code: strings.TrimSpace(in.Code), Name: strings.TrimSpace(in.Name)}
+	return CreateInput{
+		Code:  strings.TrimSpace(in.Code),
+		Name:  strings.TrimSpace(in.Name),
+		Admin: AdminInput{Email: user.NormalizeEmail(in.Admin.Email), Password: in.Admin.Password},
+	}
 }
 
 func (in CreateInput) validate() error {
@@ -63,6 +78,8 @@ func (in CreateInput) validate() error {
 		v.Add("code", validate.ReasonInvalidFormat)
 	}
 	validateName(&v, in.Name)
+	user.ValidateEmail(&v, "admin.email", in.Admin.Email)
+	auth.ValidatePassword(&v, "admin.password", in.Admin.Password)
 	return v.Err()
 }
 

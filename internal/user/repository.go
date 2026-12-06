@@ -10,6 +10,7 @@ import (
 	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
+	"github.com/sakibcoolz/USI/internal/rbac"
 )
 
 // Repository runs identity and membership SQL. Every membership method
@@ -189,4 +190,10 @@ func requireOneRow(res sql.Result) error {
 		return apperr.ErrNotFound
 	}
 	return nil
+}
+
+// GuardLastAdmin delegates to the rbac rule, so membership changes and role
+// changes share one definition of "last administrator".
+func (Repository) GuardLastAdmin(ctx context.Context, ex database.Executor, tenantID, membershipID string) error {
+	return rbac.GuardLastAdmin(ctx, ex, rbac.Repository{}, tenantID, membershipID)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
+	"github.com/sakibcoolz/USI/internal/principal"
+	"github.com/sakibcoolz/USI/internal/rbac"
 	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
 	"github.com/sakibcoolz/USI/internal/user"
@@ -75,7 +78,8 @@ func registeredRoutes(t *testing.T) []httpx.Route {
 		t.Fatal(err)
 	}
 	rt := &httpx.Router{}
-	registerRoutes(rt, handlers{health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil), users: user.NewHandler(nil)})
+	registerRoutes(rt, handlers{health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil),
+		users: user.NewHandler(nil), roles: rbac.NewHandler(nil)})
 	return rt.Routes()
 }
 
@@ -137,6 +141,88 @@ func TestHealthRoutesArePublic(t *testing.T) {
 	for _, r := range registeredRoutes(t) {
 		if strings.HasPrefix(r.Path, "/health/") && (r.Access != httpx.AccessPublic || r.Method != http.MethodGet) {
 			t.Errorf("%s %s must be a public GET", r.Method, r.Path)
+		}
+	}
+}
+
+// allPermissions is every permission any route declares.
+func allPermissions(routes []httpx.Route) []string {
+	var out []string
+	for _, r := range routes {
+		if r.Permission != "" && !slices.Contains(out, r.Permission) {
+			out = append(out, r.Permission)
+		}
+	}
+	return out
+}
+
+// TestEveryProtectedRouteIsDeniedByDefault drives the real route table
+// with a stub authenticator. The services behind it are nil, so a request
+// that got past the router would panic: every case below must be refused
+// by the router itself (ADR 0006).
+func TestEveryProtectedRouteIsDeniedByDefault(t *testing.T) {
+	routes := registeredRoutes(t)
+	perms := allPermissions(routes)
+	withSession := func(p principal.Principal) principal.Principal { p.SessionID = "s"; return p }
+
+	for _, r := range routes {
+		if r.Access == httpx.AccessPublic {
+			continue
+		}
+		var others []string
+		for _, p := range perms {
+			if p != r.Permission {
+				others = append(others, p)
+			}
+		}
+		callers := map[string]struct {
+			p    principal.Principal
+			want int
+		}{
+			"anonymous": {principal.Principal{}, http.StatusUnauthorized},
+		}
+		switch r.Access {
+		case httpx.AccessPlatformAdmin:
+			callers["tenant member with every permission"] = struct {
+				p    principal.Principal
+				want int
+			}{withSession(principal.ForTenant("u", "t", "m", perms...)), http.StatusForbidden}
+		case httpx.AccessTenantMember:
+			callers["platform admin"] = struct {
+				p    principal.Principal
+				want int
+			}{principal.ForPlatformAdmin("ops"), http.StatusForbidden}
+			callers["member lacking only "+r.Permission] = struct {
+				p    principal.Principal
+				want int
+			}{withSession(principal.ForTenant("u", "t", "m", others...)), http.StatusForbidden}
+		case httpx.AccessTenantSession:
+			callers["platform admin"] = struct {
+				p    principal.Principal
+				want int
+			}{principal.ForPlatformAdmin("ops"), http.StatusForbidden}
+		}
+
+		for name, c := range callers {
+			rt := &httpx.Router{Authenticate: func(*http.Request) (principal.Principal, error) { return c.p, nil }}
+			for _, route := range routes {
+				rt.Handle(route)
+			}
+			path := strings.NewReplacer("{member_id}", "m1", "{role_id}", "r1", "{tenant_id}", "t1", "{permission_key}", "user:read").Replace(r.Path)
+			req := httptest.NewRequest(r.Method, path, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			func() {
+				defer func() {
+					if v := recover(); v != nil {
+						t.Errorf("%s %s as %s reached the handler (%v)", r.Method, r.Path, name, v)
+					}
+				}()
+				rt.Handler().ServeHTTP(rec, req)
+			}()
+			if rec.Code != c.want {
+				t.Errorf("%s %s as %s = %d, want %d", r.Method, r.Path, name, rec.Code, c.want)
+			}
 		}
 	}
 }
