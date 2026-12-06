@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/config"
 	"github.com/sakibcoolz/USI/internal/platform/database"
@@ -50,6 +51,19 @@ type authAPI struct {
 
 func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
 	t.Helper()
+	return newReplica(t, db, now, replicaOptions{cacheSize: 1000})
+}
+
+// replicaOptions vary one API replica. Every replica shares db, as
+// production replicas share PostgreSQL, but keeps its own permission cache.
+type replicaOptions struct {
+	cacheSize int
+	limits    *session.Limits
+}
+
+// newReplica builds one API replica over db.
+func newReplica(t *testing.T, db *sql.DB, now func() time.Time, opts replicaOptions) *authAPI {
+	t.Helper()
 	pool := database.SQLPool{DB: db}
 	hasher, err := auth.NewBcryptHasher(4)
 	if err != nil {
@@ -69,28 +83,38 @@ func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := session.NewService(context.Background(), pool, session.Repository{}, hasher, tokens, cfg.RefreshTokenTTL, now)
+	auditLog := audit.Repository{}
+	sessions, err := session.NewService(context.Background(), pool, session.Repository{}, hasher, tokens, cfg.RefreshTokenTTL, now,
+		auditLog, session.NewLRUCache(opts.cacheSize))
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher, auditLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.NewService(pool, user.Repository{}, hasher)
+	users, err := user.NewService(pool, user.Repository{}, hasher, auditLog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sh := session.NewHandler(sessions)
+	if opts.limits != nil {
+		sh.WithLimits(*opts.limits)
+	}
 	rt := &httpx.Router{Authenticate: sh.Authenticate}
 	sh.Routes(rt)
 	tenant.NewHandler(tenants).Routes(rt)
 	user.NewHandler(users).Routes(rt)
-	roles, err := rbac.NewService(pool, rbac.Repository{})
+	roles, err := rbac.NewService(pool, rbac.Repository{}, auditLog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rbac.NewHandler(roles).Routes(rt)
+	audits, err := audit.NewService(pool, auditLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.NewHandler(audits).Routes(rt)
 	// The same middleware chain as cmd/api, so error bodies carry request IDs.
 	h := httpx.Chain(rt.Handler(), httpx.WithRequestID(slog.New(slog.DiscardHandler)), httpx.WithAccessLog, httpx.WithRecovery)
 	return &authAPI{t: t, db: db, handler: h, tokens: tokens, routes: rt.Routes()}

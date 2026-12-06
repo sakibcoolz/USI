@@ -116,6 +116,12 @@ erDiagram
         jsonb metadata "object, no secrets"
         timestamptz created_at
     }
+    rate_limits {
+        text rule PK
+        bytea key_hash PK "SHA-256, 32 bytes"
+        timestamptz window_start
+        integer hits
+    }
 ```
 
 ## Ownership
@@ -135,6 +141,7 @@ erDiagram
 | `platform_sessions` | Global | References `users`. Valid only while the user holds a platform grant, checked per request |
 | `platform_refresh_tokens` | Global | References `platform_sessions` |
 | `audit_logs` | Tenant, or platform when `tenant_id` is NULL | An acting membership is referenced through `(tenant_id, actor_tenant_user_id)`. Triggers reject UPDATE, DELETE and TRUNCATE |
+| `rate_limits` | Global, operational | No relations. Keys are hashes, so rows identify no tenant, user or address (migration 0008, ADR 0007) |
 
 ## Cardinalities
 
@@ -154,10 +161,10 @@ Rules a foreign key cannot express are enforced by services:
 | Index | Query it serves |
 |---|---|
 | `tenant_users_live_membership_key (tenant_id, user_id) WHERE deleted_at IS NULL` | Membership lookup at login and authorization; uniqueness |
-| `tenant_users_tenant_list_idx (tenant_id, deleted_at, created_at, id)` | Paginated member list |
+| `tenant_users_tenant_live_list_idx (tenant_id, created_at, id) WHERE deleted_at IS NULL` | Paginated member list (0008) |
 | `tenant_users_user_id_idx (user_id)` | All tenants of one user |
 | `roles_tenant_name_key (tenant_id, lower(name)) WHERE deleted_at IS NULL` | Role-name uniqueness and lookup |
-| `roles_tenant_list_idx (tenant_id, deleted_at, created_at, id)` | Paginated role list |
+| `roles_tenant_live_list_idx (tenant_id, created_at, id) WHERE deleted_at IS NULL` | Paginated role list (0008) |
 | `roles_one_system_per_tenant (tenant_id) WHERE is_system` | One system role per tenant; last-administrator lock |
 | `user_roles_pkey (tenant_id, tenant_user_id, role_id)` | Roles of a membership |
 | `user_roles_role_idx (tenant_id, role_id)` | Members holding a role |
@@ -169,6 +176,12 @@ Rules a foreign key cannot express are enforced by services:
 | `platform_sessions_user_idx (user_id, revoked_at)` | Revoke a user's platform sessions |
 | `platform_refresh_tokens_token_hash_key (token_hash)` | Platform refresh lookup by digest |
 | `platform_refresh_tokens_one_current_per_session (session_id) WHERE rotated_at IS NULL` | One current platform refresh token per session |
-| `audit_logs_tenant_history_idx (tenant_id, created_at DESC, id DESC)` | Tenant audit history, newest first |
+| `audit_logs_tenant_history_idx (tenant_id, created_at DESC, id DESC)` | Tenant audit history, newest first; time-range filters |
+| `audit_logs_tenant_event_idx (tenant_id, event, created_at DESC, id DESC)` | Audit history filtered by event (0008) |
+| `audit_logs_tenant_actor_idx (tenant_id, actor_user_id, created_at DESC, id DESC)` | Audit history filtered by actor (0008) |
+| `audit_logs_tenant_target_idx (tenant_id, target_type, target_id, created_at DESC, id DESC)` | Audit history filtered by target (0008) |
+| `users_email_pattern_idx (email text_pattern_ops)` | Member email prefix filter (0008) |
+| `rate_limits_pkey (rule, key_hash)` | One counter per rule and key (0008) |
+| `rate_limits_window_idx (window_start)` | Pruning expired counters (0008) |
 
-Phase 7 confirms these with query plans on representative data.
+`tests/integration/plans_test.go` checks the list indexes with query plans on a large workload; see `docs/performance.md`.

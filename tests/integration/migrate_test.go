@@ -30,8 +30,8 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up() error = %v", err)
 	}
-	if !slices.Equal(applied, []int{1, 2, 3, 4, 5, 6, 7}) {
-		t.Fatalf("Up() applied %v, want [1 2 3 4 5 6 7]", applied)
+	if !slices.Equal(applied, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
+		t.Fatalf("Up() applied %v, want [1 2 3 4 5 6 7 8]", applied)
 	}
 
 	again, err := r.Up(ctx)
@@ -65,7 +65,7 @@ func TestMigrationsApplyToCleanDatabase(t *testing.T) {
 		}
 		tables = append(tables, name)
 	}
-	want := []string{"audit_logs", "permissions", "platform_admins", "platform_refresh_tokens", "platform_sessions", "refresh_tokens", "role_permissions", "roles", "schema_migrations", "sessions", "tenant_users", "tenants", "user_roles", "users"}
+	want := []string{"audit_logs", "permissions", "platform_admins", "platform_refresh_tokens", "platform_sessions", "rate_limits", "refresh_tokens", "role_permissions", "roles", "schema_migrations", "sessions", "tenant_users", "tenants", "user_roles", "users"}
 	if !slices.Equal(tables, want) {
 		t.Fatalf("tables = %v, want %v", tables, want)
 	}
@@ -109,7 +109,7 @@ func TestConcurrentRunnersApplyEachMigrationOnce(t *testing.T) {
 		all = append(all, results[i]...)
 	}
 	slices.Sort(all)
-	if !slices.Equal(all, []int{1, 2, 3, 4, 5, 6, 7}) {
+	if !slices.Equal(all, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
 		t.Fatalf("migrations applied across runners = %v, want each exactly once", all)
 	}
 }

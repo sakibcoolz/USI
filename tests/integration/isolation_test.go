@@ -110,6 +110,9 @@ func fill(path string, ids map[string]string) string {
 	for k, v := range ids {
 		path = strings.ReplaceAll(path, "{"+k+"}", v)
 	}
+	if strings.Contains(path, "{") {
+		panic("isolation matrix: no fixture identifier for " + path)
+	}
 	return path
 }
 
@@ -150,8 +153,8 @@ func (a *authAPI) protectedRoutes(access ...httpx.Access) []httpx.Route {
 	return out
 }
 
-var acmeIDs = map[string]string{"member_id": memberBobAcme, "role_id": roleAcmeViewer, "permission_key": "role:read", "tenant_id": tenantAcme}
-var globexIDs = map[string]string{"member_id": memberCarolGlobex, "role_id": roleGlobexAuditor, "permission_key": "audit:read", "tenant_id": tenantGlobex}
+var acmeIDs = map[string]string{"member_id": memberBobAcme, "role_id": roleAcmeViewer, "permission_key": "role:read", "tenant_id": tenantAcme, "audit_log_id": auditAcme}
+var globexIDs = map[string]string{"member_id": memberCarolGlobex, "role_id": roleGlobexAuditor, "permission_key": "audit:read", "tenant_id": tenantGlobex, "audit_log_id": auditGlobex}
 
 func TestMissingOrInvalidAuthenticationIs401(t *testing.T) {
 	a := newAuthAPI(t, seededDB(t), time.Now)
@@ -239,8 +242,8 @@ func TestForeignIdentifiersAreNotFound(t *testing.T) {
 	ops := a.platformLogin("ops@example.com").AccessToken
 	before := a.snapshot()
 
-	unknown := map[string]string{"member_id": unknownID, "role_id": unknownID, "permission_key": "audit:read", "tenant_id": unknownID}
-	malformed := map[string]string{"member_id": "not-a-uuid", "role_id": "not-a-uuid", "permission_key": "audit:read", "tenant_id": "not-a-uuid"}
+	unknown := map[string]string{"member_id": unknownID, "role_id": unknownID, "permission_key": "audit:read", "tenant_id": unknownID, "audit_log_id": unknownID}
+	malformed := map[string]string{"member_id": "not-a-uuid", "role_id": "not-a-uuid", "permission_key": "audit:read", "tenant_id": "not-a-uuid", "audit_log_id": "not-a-uuid"}
 
 	covered := 0
 	for _, r := range a.protectedRoutes(httpx.AccessTenantMember) {

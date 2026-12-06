@@ -37,15 +37,15 @@ Use UUID primary keys unless a measured reason supports another strategy. Store 
 
 Create composite indexes for common access paths, including:
 
-- `tenant_users (tenant_id, deleted_at, created_at, id)`
+- `tenant_users (tenant_id, created_at, id) WHERE deleted_at IS NULL`
 - `tenant_users (tenant_id, user_id)`
 - `roles (tenant_id, name)`
 - `user_roles (tenant_id, tenant_user_id)`
 - `role_permissions (tenant_id, role_id)`
 - `sessions (tenant_id, user_id, revoked_at)`
-- `audit_logs (tenant_id, created_at desc, id desc)`
+- `audit_logs (tenant_id, created_at desc, id desc)`, plus one index per audit filter
 
-Confirm index order using real query plans and representative data. Avoid redundant indexes.
+Confirm index order using real query plans and representative data. Avoid redundant indexes. `tests/integration/plans_test.go` checks every list query's plan on a large workload, and `docs/performance.md` records the results.
 
 ## Migrations and seeds
 
@@ -89,8 +89,12 @@ See [er-diagram.md](er-diagram.md) for the relations, ownership, cardinalities a
   - `roles_one_system_per_tenant` allows one per tenant, and `roles_system_not_deleted` forbids soft-deleting it.
   - The role holds explicit `role_permissions` rows for every catalog key.
   - Changes that could remove the last administrator lock the system-role row first, so they serialize per tenant.
-- **Effective permissions:** each authenticated tenant request aggregates the membership's live role grants after the session check.
-- **Audit log:** append-only through triggers that reject UPDATE, DELETE and TRUNCATE for every role, including the owner. Phase 7 owns retention and partitioning, which need an explicit, reviewed procedure.
+- **Effective permissions:** each authenticated tenant request aggregates the membership's live role grants after the session check. The session check also returns `authz_version`, and each replica caches the aggregate under it (ADR 0007).
+- **Audit log:** append-only through triggers that reject UPDATE, DELETE and TRUNCATE for every role, including the owner. Services write entries inside the change's transaction (ADR 0007, `docs/events.md`).
+  - Phase 7 measured history queries at 300,000 entries and found them constant-cost with the 0008 indexes, so partitioning is not needed yet.
+  - Retention, and with it any deletion of history, is still open. It needs an explicit, reviewed procedure, because the triggers deliberately block deletes.
+- **Rate limits (migration 0008):** `rate_limits` holds one fixed-window counter per rule and hashed key. It is not tenant data: keys are SHA-256 digests of a client address or an account. Rows are disposable, and pruning deletes them a day after their window.
+- **List indexes (migration 0008):** member and role lists use partial indexes `(tenant_id, created_at, id) WHERE deleted_at IS NULL`. The earlier `(tenant_id, deleted_at, created_at, id)` indexes could not return rows in list order, because `deleted_at IS NULL` does not fix the column for ordering. They were dropped. The member email filter uses `users_email_pattern_idx (email text_pattern_ops)`.
 - **Index changes from the list above:**
   - `roles (tenant_id, name)` is implemented as the partial unique index `roles (tenant_id, lower(name)) WHERE deleted_at IS NULL`, because role names are unique ignoring case among live roles.
   - `user_roles (tenant_id, tenant_user_id)` and `role_permissions (tenant_id, role_id)` are served by the leading columns of the composite primary keys, so they have no separate index.

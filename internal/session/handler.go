@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/sakibcoolz/USI/internal/apperr"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/principal"
+	"github.com/sakibcoolz/USI/internal/ratelimit"
 )
 
 // Operations is the service surface the handlers call.
@@ -22,13 +24,64 @@ type Operations interface {
 	Verify(ctx context.Context, accessToken string) (principal.Principal, error)
 }
 
-// Handler adapts HTTP to Operations. It holds no policy.
-type Handler struct {
-	ops Operations
+// Limiter counts one attempt against a rule. *ratelimit.Limiter
+// implements it.
+type Limiter interface {
+	Allow(ctx context.Context, rule ratelimit.Rule, key string) error
 }
 
-// NewHandler returns a Handler.
+// Limits are the credential-endpoint rate limits (ADR 0007). Disabled
+// rules, and a nil Limiter, allow everything.
+type Limits struct {
+	Limiter Limiter
+	// LoginIP counts every login attempt from one client address.
+	LoginIP ratelimit.Rule
+	// LoginAccount counts login attempts naming one account: a tenant code
+	// and email, or a platform email.
+	LoginAccount ratelimit.Rule
+	// RefreshIP counts every refresh attempt from one client address.
+	RefreshIP ratelimit.Rule
+}
+
+// Handler adapts HTTP to Operations. It holds no policy.
+type Handler struct {
+	ops    Operations
+	limits Limits
+}
+
+// NewHandler returns a Handler without rate limits.
 func NewHandler(ops Operations) *Handler { return &Handler{ops: ops} }
+
+// WithLimits sets the rate limits and returns h.
+func (h *Handler) WithLimits(l Limits) *Handler {
+	h.limits = l
+	return h
+}
+
+// allow counts one attempt for key under rule.
+func (h *Handler) allow(ctx context.Context, rule ratelimit.Rule, key string) error {
+	if h.limits.Limiter == nil {
+		return nil
+	}
+	return h.limits.Limiter.Allow(ctx, rule, key)
+}
+
+// clientIP is the connection's peer address. Deployments behind a proxy
+// must preserve client addresses to the service (docs/deployment.md);
+// forwarding headers are not trusted.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// accountKey names the account a login attempt targets. Case and
+// surrounding space do not create new keys.
+func accountKey(scope, email string) string {
+	return strings.ToLower(strings.TrimSpace(scope)) + "\x00" + strings.ToLower(strings.TrimSpace(email))
+}
 
 // Routes registers the authentication routes.
 func (h *Handler) Routes(rt *httpx.Router) {
@@ -90,8 +143,16 @@ type tokenResponse struct {
 const bodyLimit = 4 << 10
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	if err := h.allow(r.Context(), h.limits.LoginIP, clientIP(r)); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var req loginRequest
 	if err := httpx.DecodeJSON(w, r, &req, bodyLimit); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if err := h.allow(r.Context(), h.limits.LoginAccount, accountKey("tenant:"+req.TenantCode, req.Email)); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -100,8 +161,16 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) platformLogin(w http.ResponseWriter, r *http.Request) {
+	if err := h.allow(r.Context(), h.limits.LoginIP, clientIP(r)); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var req platformLoginRequest
 	if err := httpx.DecodeJSON(w, r, &req, bodyLimit); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if err := h.allow(r.Context(), h.limits.LoginAccount, accountKey("platform", req.Email)); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -110,6 +179,10 @@ func (h *Handler) platformLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
+	if err := h.allow(r.Context(), h.limits.RefreshIP, clientIP(r)); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var req refreshRequest
 	if err := httpx.DecodeJSON(w, r, &req, bodyLimit); err != nil {
 		httpx.WriteError(w, r, err)
@@ -120,6 +193,10 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) platformRefresh(w http.ResponseWriter, r *http.Request) {
+	if err := h.allow(r.Context(), h.limits.RefreshIP, clientIP(r)); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var req refreshRequest
 	if err := httpx.DecodeJSON(w, r, &req, bodyLimit); err != nil {
 		httpx.WriteError(w, r, err)

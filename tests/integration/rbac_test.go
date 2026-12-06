@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/migrate"
@@ -273,7 +274,7 @@ func TestConcurrentLastAdministratorRemovals(t *testing.T) {
 		db := seededDB(t)
 		ctx := context.Background()
 		pool := database.SQLPool{DB: db}
-		roles, err := rbac.NewService(pool, rbac.Repository{})
+		roles, err := rbac.NewService(pool, rbac.Repository{}, audit.Repository{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -281,7 +282,7 @@ func TestConcurrentLastAdministratorRemovals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		users, err := user.NewService(pool, user.Repository{}, hasher)
+		users, err := user.NewService(pool, user.Repository{}, hasher, audit.Repository{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -565,8 +566,8 @@ func TestMigrationBackfillsSystemRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if applied, err := newRunner(t, db).Up(ctx); err != nil || !slices.Equal(applied, []int{7}) {
-		t.Fatalf("Up(0007) = %v, %v", applied, err)
+	if applied, err := newRunner(t, db).Up(ctx); err != nil || !slices.Equal(applied, []int{7, 8}) {
+		t.Fatalf("Up(0007, 0008) = %v, %v", applied, err)
 	}
 	var roles, missing int
 	if err := db.QueryRowContext(ctx, `

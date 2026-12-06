@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"github.com/sakibcoolz/USI/internal/platform/requestid"
 )
 
 // HeaderRequestID carries the request ID on requests and responses.
@@ -19,14 +21,12 @@ const maxClientRequestIDLen = 64
 type ctxKey int
 
 const (
-	requestIDKey ctxKey = iota
-	loggerKey
+	loggerKey ctxKey = iota
 )
 
 // RequestID returns the request ID stored in ctx, or "" if none.
 func RequestID(ctx context.Context) string {
-	id, _ := ctx.Value(requestIDKey).(string)
-	return id
+	return requestid.From(ctx)
 }
 
 // Logger returns the request-scoped logger, or slog.Default() if none.
@@ -58,7 +58,7 @@ func WithRequestID(base *slog.Logger) Middleware {
 			if !validClientRequestID(id) {
 				id = newRequestID()
 			}
-			ctx := context.WithValue(r.Context(), requestIDKey, id)
+			ctx := requestid.With(r.Context(), id)
 			ctx = context.WithValue(ctx, loggerKey, base.With(slog.String("request_id", id)))
 			w.Header().Set(HeaderRequestID, id)
 			next.ServeHTTP(w, r.WithContext(ctx))

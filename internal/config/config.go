@@ -58,7 +58,25 @@ type Config struct {
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 	BcryptCost      int
+
+	// AuthzCacheSize bounds the per-replica permission cache, in
+	// memberships; 0 disables it (ADR 0007).
+	AuthzCacheSize int
+	// Shared PostgreSQL rate limits (ADR 0007). A zero limit disables a rule.
+	RateLimitLoginIP      RateLimit
+	RateLimitLoginAccount RateLimit
+	RateLimitRefreshIP    RateLimit
 }
+
+// RateLimit allows Limit attempts per fixed Window. The zero value disables
+// the rule.
+type RateLimit struct {
+	Limit  int
+	Window time.Duration
+}
+
+// Enabled reports whether the rule limits anything.
+func (r RateLimit) Enabled() bool { return r.Limit > 0 }
 
 // LookupFunc returns an environment value and whether it was set.
 // os.LookupEnv satisfies it.
@@ -79,6 +97,11 @@ func Load(lookup LookupFunc) (Config, error) {
 		LogLevel:        l.level("LOG_LEVEL", slog.LevelInfo),
 		ShutdownTimeout: l.duration("SHUTDOWN_TIMEOUT", 15*time.Second),
 		BcryptCost:      l.int("BCRYPT_COST", 12),
+
+		AuthzCacheSize:        l.int("AUTHZ_CACHE_SIZE", 10000),
+		RateLimitLoginIP:      l.rateLimit("RATE_LIMIT_LOGIN_IP", RateLimit{Limit: 20, Window: time.Minute}),
+		RateLimitLoginAccount: l.rateLimit("RATE_LIMIT_LOGIN_ACCOUNT", RateLimit{Limit: 10, Window: 15 * time.Minute}),
+		RateLimitRefreshIP:    l.rateLimit("RATE_LIMIT_REFRESH_IP", RateLimit{Limit: 60, Window: time.Minute}),
 	}
 
 	l.validate(&cfg)
@@ -142,6 +165,29 @@ func (l *loader) duration(key string, def time.Duration) time.Duration {
 	return d
 }
 
+// rateLimit parses "N/duration", such as 20/1m, or "0" to disable.
+func (l *loader) rateLimit(key string, def RateLimit) RateLimit {
+	v, ok := l.raw(key)
+	if !ok {
+		return def
+	}
+	if v == "0" {
+		return RateLimit{}
+	}
+	n, w, found := strings.Cut(v, "/")
+	limit, err := strconv.Atoi(n)
+	if !found || err != nil || limit < 1 {
+		l.fail(key, "must be N/duration such as 20/1m, or 0 to disable")
+		return def
+	}
+	window, err := time.ParseDuration(w)
+	if err != nil || window < time.Second || window > 24*time.Hour {
+		l.fail(key, "window must be a duration between 1s and 24h")
+		return def
+	}
+	return RateLimit{Limit: limit, Window: window}
+}
+
 func (l *loader) level(key string, def slog.Level) slog.Level {
 	v, ok := l.raw(key)
 	if !ok {
@@ -180,6 +226,9 @@ func (l *loader) validate(c *Config) {
 	}
 	if c.ShutdownTimeout <= 0 {
 		l.fail("SHUTDOWN_TIMEOUT", "must be positive")
+	}
+	if c.AuthzCacheSize < 0 || c.AuthzCacheSize > 1_000_000 {
+		l.fail("AUTHZ_CACHE_SIZE", "must be between 0 and 1000000")
 	}
 	// bcrypt accepts 4..31; above 15 a single hash takes seconds.
 	switch {

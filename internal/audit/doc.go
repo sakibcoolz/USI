@@ -7,5 +7,7 @@
 // contain secrets. This package must not import internal/platform/httpx
 // outside its handlers.
 //
-// Implementation begins in Phase 7.
+// Writer (Repository.Record) is called by other services inside their
+// transactions. The read Service and Handler serve the tenant's history
+// (ADR 0007).
 package audit

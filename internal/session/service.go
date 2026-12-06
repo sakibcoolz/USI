@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
@@ -43,7 +44,7 @@ type Store interface {
 	RotatePlatformRefresh(ctx context.Context, ex database.Executor, st RefreshState, digest []byte) error
 	RevokeTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, reason string) error
 	RevokePlatformSession(ctx context.Context, ex database.Executor, sessionID, reason string) error
-	ActiveTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, userID string, now time.Time) (string, error)
+	ActiveTenantSession(ctx context.Context, ex database.Executor, tenantID, sessionID, userID string, now time.Time) (membershipID string, authzVersion int64, err error)
 	ActivePlatformSession(ctx context.Context, ex database.Executor, sessionID, userID string, now time.Time) error
 	// TenantPermissions returns the sorted union of permission keys granted
 	// by the membership's live roles (ADR 0005).
@@ -76,14 +77,18 @@ type Service struct {
 	tokens     *AccessTokens
 	refreshTTL time.Duration
 	now        func() time.Time
+	audit      audit.Writer
+	// cache holds effective permissions by authz_version; nil disables it.
+	cache PermissionCache
 	// dummyHash is compared when no identity matches, so a login for an
 	// unknown email costs the same bcrypt work as a wrong password.
 	dummyHash string
 }
 
 // NewService returns a Service. refreshTTL is the absolute session lifetime.
-func NewService(ctx context.Context, pool database.Pool, store Store, passwords Passwords, tokens *AccessTokens, refreshTTL time.Duration, now func() time.Time) (*Service, error) {
-	if pool == nil || store == nil || passwords == nil || tokens == nil || now == nil {
+func NewService(ctx context.Context, pool database.Pool, store Store, passwords Passwords, tokens *AccessTokens,
+	refreshTTL time.Duration, now func() time.Time, aw audit.Writer, cache PermissionCache) (*Service, error) {
+	if pool == nil || store == nil || passwords == nil || tokens == nil || now == nil || aw == nil {
 		return nil, errors.New("session: missing dependency")
 	}
 	var b [24]byte
@@ -92,8 +97,13 @@ func NewService(ctx context.Context, pool database.Pool, store Store, passwords 
 	if err != nil {
 		return nil, err
 	}
-	return &Service{pool: pool, store: store, passwords: passwords, tokens: tokens,
-		refreshTTL: refreshTTL, now: now, dummyHash: dummy}, nil
+	s := &Service{pool: pool, store: store, passwords: passwords, tokens: tokens,
+		refreshTTL: refreshTTL, now: now, audit: aw, dummyHash: dummy}
+	// A typed nil (*LRUCache)(nil) must not count as a cache.
+	if c, ok := cache.(*LRUCache); !ok || c != nil {
+		s.cache = cache
+	}
+	return s, nil
 }
 
 // LoginInput is a tenant login request.
@@ -129,20 +139,46 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (Tokens, error) {
 	case err != nil:
 		return Tokens{}, err
 	}
-	if !s.passwords.Compare(l.PasswordHash, in.Password) {
-		return Tokens{}, apperr.ErrInvalidCredentials
-	}
-	if !l.UserActive || l.TenantID == "" || !l.TenantActive || l.MembershipID == "" || !l.MembershipActive {
-		return Tokens{}, apperr.ErrInvalidCredentials
+	if !s.passwords.Compare(l.PasswordHash, in.Password) ||
+		!l.UserActive || l.TenantID == "" || !l.TenantActive || l.MembershipID == "" || !l.MembershipActive {
+		return Tokens{}, s.loginFailed(ctx, l)
 	}
 
 	refresh, digest := newRefreshToken(tenantRefreshPrefix)
 	expiresAt := s.now().Add(s.refreshTTL)
-	sessionID, err := s.store.CreateTenantSession(ctx, s.pool, l, digest, expiresAt)
+	var sessionID string
+	err = s.pool.InTx(ctx, func(ex database.Executor) error {
+		var err error
+		if sessionID, err = s.store.CreateTenantSession(ctx, ex, l, digest, expiresAt); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.Entry{
+			TenantID: l.TenantID, Event: audit.LoginSucceeded, ActorUserID: l.UserID, ActorMembershipID: l.MembershipID,
+			TargetType: audit.TargetSession, TargetID: sessionID, Outcome: audit.Success, Metadata: audit.Metadata{"scope": "tenant"},
+		})
+	})
 	if err != nil {
 		return Tokens{}, err
 	}
 	return s.issue(TypeTenantAccess, l.UserID, l.TenantID, l.MembershipID, sessionID, refresh, expiresAt)
+}
+
+// loginFailed records a failed tenant login and returns
+// apperr.ErrInvalidCredentials. It records only when the email belongs to
+// a live member of the named tenant, so a tenant's history never names
+// another tenant's users or reveals which emails exist (ADR 0007).
+func (s *Service) loginFailed(ctx context.Context, l TenantLogin) error {
+	if l.TenantID == "" || l.MembershipID == "" {
+		return apperr.ErrInvalidCredentials
+	}
+	err := s.audit.Record(ctx, s.pool, audit.Entry{
+		TenantID: l.TenantID, Event: audit.LoginFailed, ActorUserID: l.UserID, ActorMembershipID: l.MembershipID,
+		Outcome: audit.Failure, Metadata: audit.Metadata{"scope": "tenant"},
+	})
+	if err != nil {
+		return err
+	}
+	return apperr.ErrInvalidCredentials
 }
 
 // PlatformLoginInput is a platform login request.
@@ -175,12 +211,27 @@ func (s *Service) PlatformLogin(ctx context.Context, in PlatformLoginInput) (Tok
 		return Tokens{}, err
 	}
 	if !s.passwords.Compare(l.PasswordHash, in.Password) || !l.UserActive || !l.PlatformAdmin {
+		if l.PlatformAdmin {
+			// Platform history: only listed administrators are named.
+			if err := s.audit.Record(ctx, s.pool, audit.Entry{Event: audit.LoginFailed, ActorUserID: l.UserID,
+				Outcome: audit.Failure, Metadata: audit.Metadata{"scope": "platform"}}); err != nil {
+				return Tokens{}, err
+			}
+		}
 		return Tokens{}, apperr.ErrInvalidCredentials
 	}
 
 	refresh, digest := newRefreshToken(platformRefreshPrefix)
 	expiresAt := s.now().Add(s.refreshTTL)
-	sessionID, err := s.store.CreatePlatformSession(ctx, s.pool, l.UserID, digest, expiresAt)
+	var sessionID string
+	err = s.pool.InTx(ctx, func(ex database.Executor) error {
+		var err error
+		if sessionID, err = s.store.CreatePlatformSession(ctx, ex, l.UserID, digest, expiresAt); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.Entry{Event: audit.LoginSucceeded, ActorUserID: l.UserID,
+			TargetType: audit.TargetSession, TargetID: sessionID, Outcome: audit.Success, Metadata: audit.Metadata{"scope": "platform"}})
+	})
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -208,11 +259,17 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (Tokens, err
 		}
 		if verdict := s.judge(st); verdict != nil {
 			if st.Rotated && !st.SessionRevoked {
-				return verdict, s.store.RevokeTenantSession(ctx, ex, st.TenantID, st.SessionID, reasonRefreshReuse)
+				if err := s.store.RevokeTenantSession(ctx, ex, st.TenantID, st.SessionID, reasonRefreshReuse); err != nil {
+					return nil, err
+				}
+				return verdict, s.audit.Record(ctx, ex, sessionEntry(st, audit.SessionRevoked, audit.Metadata{"reason": reasonRefreshReuse}))
 			}
 			return verdict, nil
 		}
-		return nil, s.store.RotateTenantRefresh(ctx, ex, st, nextDigest)
+		if err := s.store.RotateTenantRefresh(ctx, ex, st, nextDigest); err != nil {
+			return nil, err
+		}
+		return nil, s.audit.Record(ctx, ex, sessionEntry(st, audit.SessionRefreshed, nil))
 	})
 	if err != nil {
 		return Tokens{}, err
@@ -243,11 +300,17 @@ func (s *Service) PlatformRefresh(ctx context.Context, refreshToken string) (Tok
 		}
 		if verdict := s.judge(st); verdict != nil {
 			if st.Rotated && !st.SessionRevoked {
-				return verdict, s.store.RevokePlatformSession(ctx, ex, st.SessionID, reasonRefreshReuse)
+				if err := s.store.RevokePlatformSession(ctx, ex, st.SessionID, reasonRefreshReuse); err != nil {
+					return nil, err
+				}
+				return verdict, s.audit.Record(ctx, ex, sessionEntry(st, audit.SessionRevoked, audit.Metadata{"reason": reasonRefreshReuse}))
 			}
 			return verdict, nil
 		}
-		return nil, s.store.RotatePlatformRefresh(ctx, ex, st, nextDigest)
+		if err := s.store.RotatePlatformRefresh(ctx, ex, st, nextDigest); err != nil {
+			return nil, err
+		}
+		return nil, s.audit.Record(ctx, ex, sessionEntry(st, audit.SessionRefreshed, nil))
 	})
 	if err != nil {
 		return Tokens{}, err
@@ -274,6 +337,13 @@ func (s *Service) rotate(ctx context.Context, step func(ex database.Executor) (v
 	return verdict, err
 }
 
+// sessionEntry attributes a session event to the session's own user. A
+// platform session has no tenant or membership.
+func sessionEntry(st RefreshState, event string, md audit.Metadata) audit.Entry {
+	return audit.Entry{TenantID: st.TenantID, Event: event, ActorUserID: st.UserID, ActorMembershipID: st.MembershipID,
+		TargetType: audit.TargetSession, TargetID: st.SessionID, Outcome: audit.Success, Metadata: md}
+}
+
 // judge decides whether a locked refresh token may be rotated.
 func (s *Service) judge(st RefreshState) error {
 	switch {
@@ -295,7 +365,13 @@ func (s *Service) Logout(ctx context.Context, p principal.Principal) error {
 	if err := p.RequireTenantSession(); err != nil {
 		return err
 	}
-	return s.store.RevokeTenantSession(ctx, s.pool, p.TenantID, p.SessionID, reasonLogout)
+	return s.pool.InTx(ctx, func(ex database.Executor) error {
+		if err := s.store.RevokeTenantSession(ctx, ex, p.TenantID, p.SessionID, reasonLogout); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.ByPrincipal(p, audit.SessionRevoked, audit.TargetSession, p.SessionID,
+			audit.Metadata{"reason": reasonLogout}))
+	})
 }
 
 // PlatformLogout revokes the caller's platform session.
@@ -306,7 +382,13 @@ func (s *Service) PlatformLogout(ctx context.Context, p principal.Principal) err
 	if p.SessionID == "" {
 		return apperr.ErrPermissionDenied
 	}
-	return s.store.RevokePlatformSession(ctx, s.pool, p.SessionID, reasonLogout)
+	return s.pool.InTx(ctx, func(ex database.Executor) error {
+		if err := s.store.RevokePlatformSession(ctx, ex, p.SessionID, reasonLogout); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, ex, audit.Entry{Event: audit.SessionRevoked, ActorUserID: p.UserID,
+			TargetType: audit.TargetSession, TargetID: p.SessionID, Outcome: audit.Success, Metadata: audit.Metadata{"reason": reasonLogout}})
+	})
 }
 
 // Verify turns an access token into a principal. It checks the token, then
@@ -323,7 +405,7 @@ func (s *Service) Verify(ctx context.Context, accessToken string) (principal.Pri
 	now := s.now()
 	switch c.TokenType {
 	case TypeTenantAccess:
-		membershipID, err := s.store.ActiveTenantSession(ctx, s.pool, c.TenantID, c.SessionID, c.Subject, now)
+		membershipID, version, err := s.store.ActiveTenantSession(ctx, s.pool, c.TenantID, c.SessionID, c.Subject, now)
 		if errors.Is(err, apperr.ErrNotFound) {
 			return principal.Principal{}, apperr.ErrSessionRevoked
 		}
@@ -331,8 +413,9 @@ func (s *Service) Verify(ctx context.Context, accessToken string) (principal.Pri
 			return principal.Principal{}, err
 		}
 		// Resolved on every request, so grant and assignment changes apply
-		// to tokens already issued (ADR 0005).
-		perms, err := s.store.TenantPermissions(ctx, s.pool, c.TenantID, membershipID)
+		// to tokens already issued (ADR 0005). The cache is keyed on the
+		// authz_version just read, so it never serves a stale set (ADR 0007).
+		perms, err := s.permissions(ctx, c.TenantID, membershipID, version)
 		if err != nil {
 			return principal.Principal{}, err
 		}
@@ -351,6 +434,24 @@ func (s *Service) Verify(ctx context.Context, accessToken string) (principal.Pri
 		p.SessionID = c.SessionID
 		return p, nil
 	}
+}
+
+// permissions returns the membership's effective permissions for
+// version, from the cache when it holds exactly that version.
+func (s *Service) permissions(ctx context.Context, tenantID, membershipID string, version int64) ([]string, error) {
+	if s.cache != nil {
+		if perms, ok := s.cache.Get(tenantID, membershipID, version); ok {
+			return perms, nil
+		}
+	}
+	perms, err := s.store.TenantPermissions(ctx, s.pool, tenantID, membershipID)
+	if err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		s.cache.Put(tenantID, membershipID, version, perms)
+	}
+	return perms, nil
 }
 
 func (s *Service) issue(tokenType, userID, tenantID, membershipID, sessionID, refresh string, refreshExpiresAt time.Time) (Tokens, error) {

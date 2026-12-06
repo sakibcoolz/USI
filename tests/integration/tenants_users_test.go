@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
@@ -59,11 +60,11 @@ func newAPI(t *testing.T, db *sql.DB) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher, audit.Repository{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.NewService(pool, user.Repository{}, hasher)
+	users, err := user.NewService(pool, user.Repository{}, hasher, audit.Repository{})
 	if err != nil {
 		t.Fatal(err)
 	}

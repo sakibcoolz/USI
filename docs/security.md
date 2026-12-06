@@ -42,7 +42,8 @@ Each protected route declares one permission using `resource:action` form. Effec
 - Apply request timeouts, body limits and bounded pagination.
 - Return stable public errors while logging internal causes safely.
 - Configure CORS narrowly if a browser client is introduced.
-- Apply login and refresh rate limits and monitor repeated failures.
+- Apply login and refresh rate limits and monitor repeated failures. Limits are shared by every replica through PostgreSQL. They key on the client address and on the account named, store only SHA-256 hashes of those keys, and answer `429 rate_limited` with `Retry-After` before any password check ([ADR 0007](adr/0007-audit-trail-permission-cache-and-rate-limits.md)).
+- Record privileged changes and logins in the append-only audit trail, in the same transaction as the change, with no credentials (`docs/events.md`).
 
 ## Secrets and cryptography
 

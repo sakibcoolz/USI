@@ -17,12 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/config"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
 	"github.com/sakibcoolz/USI/internal/platform/migrate"
+	"github.com/sakibcoolz/USI/internal/ratelimit"
 	"github.com/sakibcoolz/USI/internal/rbac"
 	"github.com/sakibcoolz/USI/internal/session"
 	"github.com/sakibcoolz/USI/internal/tenant"
@@ -149,15 +151,21 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 	if err != nil {
 		return nil, err
 	}
-	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher)
+	// Every mutation writes its audit entry in its own transaction (ADR 0007).
+	auditLog := audit.Repository{}
+	tenants, err := tenant.NewService(pool, tenant.Repository{}, hasher, auditLog)
 	if err != nil {
 		return nil, err
 	}
-	users, err := user.NewService(pool, user.Repository{}, hasher)
+	users, err := user.NewService(pool, user.Repository{}, hasher, auditLog)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := rbac.NewService(pool, rbac.Repository{})
+	roles, err := rbac.NewService(pool, rbac.Repository{}, auditLog)
+	if err != nil {
+		return nil, err
+	}
+	audits, err := audit.NewService(pool, auditLog)
 	if err != nil {
 		return nil, err
 	}
@@ -166,11 +174,23 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := session.NewService(ctx, pool, session.Repository{}, hasher, accessTokens, authCfg.RefreshTokenTTL, time.Now)
+	// The permission cache is per replica and keyed by authz_version, which
+	// every request reads, so a change on one replica is seen by all.
+	sessions, err := session.NewService(ctx, pool, session.Repository{}, hasher, accessTokens, authCfg.RefreshTokenTTL, time.Now,
+		auditLog, session.NewLRUCache(cfg.AuthzCacheSize))
 	if err != nil {
 		return nil, err
 	}
-	sessionHandler := session.NewHandler(sessions)
+	limiter, err := ratelimit.New(pool)
+	if err != nil {
+		return nil, err
+	}
+	sessionHandler := session.NewHandler(sessions).WithLimits(session.Limits{
+		Limiter:      limiter,
+		LoginIP:      ratelimit.Rule{Name: "login_ip", Limit: cfg.RateLimitLoginIP.Limit, Window: cfg.RateLimitLoginIP.Window},
+		LoginAccount: ratelimit.Rule{Name: "login_account", Limit: cfg.RateLimitLoginAccount.Limit, Window: cfg.RateLimitLoginAccount.Window},
+		RefreshIP:    ratelimit.Rule{Name: "refresh_ip", Limit: cfg.RateLimitRefreshIP.Limit, Window: cfg.RateLimitRefreshIP.Window},
+	})
 
 	// Every non-public route authenticates the bearer access token and
 	// re-checks its session on each request (ADR 0004).
@@ -181,6 +201,7 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 		tenants:  tenant.NewHandler(tenants),
 		users:    user.NewHandler(users),
 		roles:    rbac.NewHandler(roles),
+		audits:   audit.NewHandler(audits),
 	})
 
 	return httpx.Chain(rt.Handler(),
@@ -196,6 +217,7 @@ type handlers struct {
 	tenants  *tenant.Handler
 	users    *user.Handler
 	roles    *rbac.Handler
+	audits   *audit.Handler
 }
 
 // registerRoutes declares every operation with its access class and, for
@@ -208,4 +230,5 @@ func registerRoutes(rt *httpx.Router, h handlers) {
 	h.tenants.Routes(rt)
 	h.users.Routes(rt)
 	h.roles.Routes(rt)
+	h.audits.Routes(rt)
 }

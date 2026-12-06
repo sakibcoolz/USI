@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sakibcoolz/USI/internal/apperr"
+	"github.com/sakibcoolz/USI/internal/audit/audittest"
 	"github.com/sakibcoolz/USI/internal/pagination"
 	"github.com/sakibcoolz/USI/internal/platform/database"
 	"github.com/sakibcoolz/USI/internal/principal"
@@ -149,7 +150,7 @@ func (f *fakeStore) RevokeSessions(_ context.Context, _ database.Executor, tenan
 func newTestService(t *testing.T) (*Service, *fakeStore, *fakePool) {
 	t.Helper()
 	store, pool := newFakeStore(), &fakePool{}
-	svc, err := NewService(pool, store, &fakeHasher{})
+	svc, err := NewService(pool, store, &fakeHasher{}, &audittest.Recorder{})
 	if err != nil {
 		t.Fatal(err)
 	}

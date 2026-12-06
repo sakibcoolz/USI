@@ -12,6 +12,7 @@
 --   tenant acme   (active)    alice: admin, Administrator (system)   bob:   viewer
 --   tenant globex (active)    alice: auditor                         carol: member_manager, Administrator (system)
 --   platform administrator    ops (no tenant memberships)
+--   audit history             one seeded entry per tenant
 --
 -- alice is the shared user. The two tenants' custom roles grant
 -- non-overlapping permission sets: acme roles cover tenant, role and grant
@@ -114,4 +115,16 @@ FROM (VALUES
     ('10000000-0000-7000-8000-000000000002'::uuid, '30000000-0000-7000-8000-000000000004'::uuid)  -- carol: globex Administrator
 ) AS a (tenant_id, member_id)
 JOIN roles r ON r.tenant_id = a.tenant_id AND r.is_system
+ON CONFLICT DO NOTHING;
+
+-- One audit entry per tenant, so audit reads and the isolation matrix have
+-- a fixed foreign identifier (ADR 0007). Real entries are written by the
+-- services as changes happen.
+INSERT INTO audit_logs (id, tenant_id, event, actor_user_id, actor_tenant_user_id, target_type, target_id, outcome, metadata, created_at) VALUES
+    ('60000000-0000-7000-8000-000000000001', '10000000-0000-7000-8000-000000000001', 'role.created',
+     '20000000-0000-7000-8000-000000000001', '30000000-0000-7000-8000-000000000001',
+     'role', '40000000-0000-7000-8000-000000000002', 'success', '{"seed": true}', '2026-01-01T00:00:00Z'),
+    ('60000000-0000-7000-8000-000000000002', '10000000-0000-7000-8000-000000000002', 'membership.created',
+     '20000000-0000-7000-8000-000000000003', '30000000-0000-7000-8000-000000000004',
+     'membership', '30000000-0000-7000-8000-000000000003', 'success', '{"seed": true}', '2026-01-01T00:00:00Z')
 ON CONFLICT DO NOTHING;
