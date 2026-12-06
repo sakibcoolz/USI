@@ -59,6 +59,12 @@ These cases are implemented in `tests/integration/audit_test.go` ([ADR 0007](adr
 
 Unit tests cover the same rules with fakes, and use `internal/audit/audittest.Recorder`, which validates every entry as the repository does.
 
+## Delivery checks
+
+- `make walkthrough` runs `scripts/walkthrough.sh` against a running, seeded service: login, protected requests, `401`, `403`, cross-tenant `404`, refresh, logout and platform administration, checking each status and error code ([walkthrough](walkthrough.md)).
+- `tests/static/doc_links_test.go` checks that every relative link in tracked Markdown files points to an existing file, and that every `#anchor` matches a heading in its target.
+- `internal/apidocs` tests that the served contract equals `api/openapi.yaml` and that the UI page keeps its integrity pins and Content Security Policy.
+
 ## Quality gates
 
 Pull requests must pass formatting, linting, unit tests, PostgreSQL integration tests, race detection where applicable, OpenAPI validation, static security analysis, dependency checks and secret scanning. New behavior requires tests; bug fixes require a regression test.

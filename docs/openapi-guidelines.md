@@ -22,7 +22,7 @@ Reuse schemas for IDs, timestamps, pagination, request metadata and the standard
 2. Validate the specification.
 3. Implement the handler and service behavior.
 4. Run contract and integration tests.
-5. Review the rendered Swagger UI.
+5. Review the rendered Swagger UI at `http://localhost:8080/docs` (`make up`), and run `make walkthrough`.
 6. Commit contract, implementation and tests together.
 
 CI must reject invalid specifications and undocumented implemented routes. Generated server code, if introduced, is derived output and must not replace domain or service design.
