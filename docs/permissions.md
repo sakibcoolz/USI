@@ -35,7 +35,7 @@ Rules that follow from the classes:
 - Login is `public`, but it names the tenant to sign in to. It still checks membership, membership status and tenant status before issuing credentials.
 - Logout needs a valid access token but no catalog permission, so it has its own class, `tenant_session`. Every authenticated member may end their own session.
 - Access tokens have a type (ADR 0004). Platform tokens are refused with `403` on `tenant_member` and `tenant_session` routes, and tenant tokens are refused with `403` on `platform_admin` routes.
-- A tenant principal's permissions are resolved on every request from the member's live roles (ADR 0005). Tokens carry none.
+- A tenant principal's permissions are resolved on every request from the member's live roles (ADR 0005). Tokens carry none. Each replica caches the resolved set by tenant, membership and the tenant's `authz_version`. Every request reads the current version in its session check, so a change made through any replica applies on every replica's next request (ADR 0007).
 
 Platform administration is resolved by [ADR 0003](adr/0003-platform-admins-and-member-onboarding.md). Platform principals carry no tenant, so they are refused (`403`) on every `tenant_member` route. Tenant principals are refused (`403`) on every `platform_admin` route, whatever permissions they hold. Phase 4 issues platform tokens to listed users.
 
@@ -43,7 +43,8 @@ Platform administration is resolved by [ADR 0003](adr/0003-platform-admins-and-m
 
 Policy: [ADR 0005](adr/0005-roles-and-effective-permissions.md).
 
-- **Effective permissions** are the distinct keys granted by the member's live roles in the token's tenant. Changes apply on the next request.
+- **Effective permissions** are the distinct keys granted by the member's live roles in the token's tenant. Changes apply on the next request, on every replica.
+- **Audit.** Every role, grant and assignment change writes an audit entry in its transaction (`docs/events.md`). `audit:list` and `audit:read` let a member read their tenant's history.
 - **System role.** Every tenant has one built-in `Administrator` role (`is_system`). It grants every catalog key and cannot be renamed, deleted, granted to or revoked from (`409`). Creating a tenant assigns it to the first administrator.
 - **No escalation.** Granting or revoking a key requires holding it. Assigning, unassigning or deleting a role requires holding every permission the role grants. Otherwise the response is `403`.
 - **Last administrator.** Unassigning the system role, deactivating or removing a member returns `409` when it would leave the tenant with no active holder of the system role.

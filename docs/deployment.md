@@ -27,11 +27,39 @@ Run migrations as a separate deployment step or one controlled job, not concurre
 
 ## Scaling
 
-API instances are stateless and horizontally scalable. Allocate database connection pools from a shared database budget:
+API instances are stateless and horizontally scalable. The only per-replica state is the permission cache. It is keyed by `authz_version`, which every request reads from PostgreSQL, so replicas never disagree about permissions (ADR 0007).
 
-`replica_count * max_open_connections + operational_reserve <= database_limit`.
+### Connection budget
 
-Set request, query and shutdown timeouts. Use readiness gates and graceful shutdown so in-flight requests complete. Permission-cache unavailability must degrade to authoritative database checks.
+Every connection to PostgreSQL comes from one shared budget:
+
+`replicas × DB_MAX_OPEN_CONNS + migration job + operator reserve ≤ max_connections − superuser_reserved_connections`
+
+| Item | Connections |
+|---|---|
+| Each API replica | `DB_MAX_OPEN_CONNS`, default 10 |
+| `usi-migrate`, during a release only | 1 to 2 |
+| Operators, monitoring, backups | Keep at least 5 |
+| PostgreSQL superuser reserve | `superuser_reserved_connections`, default 3 |
+
+With PostgreSQL's default `max_connections = 100`, the defaults allow up to 8 replicas: `8 × 10 + 2 + 5 = 87 ≤ 97`. To run more replicas, lower `DB_MAX_OPEN_CONNS`, raise `max_connections`, or add a pooler such as PgBouncer in transaction mode. The service holds no session state on connections, so transaction pooling is safe.
+
+Size each replica's pool from its peak concurrency. A request holds one connection per statement, and one for the whole of a write transaction. Typical requests use the connection for well under a millisecond (`docs/performance.md`). Ten connections therefore serve thousands of requests per second; past that, bcrypt CPU limits login throughput first. Keep `DB_MAX_IDLE_CONNS` at about half the ceiling, so bursts do not open new connections.
+
+When the pool is exhausted, requests wait for a connection, bounded by the request timeout. Watch pool saturation (`docs/observability.md`) before raising limits.
+
+### Rate limits behind a proxy
+
+Credential rate limits key on the connection's peer address and never trust `X-Forwarded-For` (ADR 0007). Behind a load balancer that terminates connections, every client shares the balancer's address. The per-address rules then limit everyone together, while the per-account rule still works per account. Do one of these:
+
+- forward client addresses at the connection level, for example with the PROXY protocol or a network load balancer that preserves source addresses;
+- raise `RATE_LIMIT_LOGIN_IP` and `RATE_LIMIT_REFRESH_IP` to deployment-wide values, or disable them and enforce per-address limits at the edge.
+
+### Migration 0008
+
+Migration 0008 builds six indexes on existing tables inside its transaction, and blocks writes to `audit_logs`, `tenant_users`, `roles` and `users` while it runs. On a large database, run it in a maintenance window.
+
+Set request, query and shutdown timeouts. Use readiness gates and graceful shutdown so in-flight requests complete. Without the permission cache (`AUTHZ_CACHE_SIZE=0`), every request reads permissions from PostgreSQL.
 
 ## Observability
 

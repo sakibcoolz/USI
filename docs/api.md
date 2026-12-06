@@ -91,6 +91,7 @@ Contract: `api/openapi.yaml`. Design: [ADR 0004](adr/0004-access-tokens-and-sess
   - `session_revoked`: the session or its user, membership, tenant or grant is no longer active.
 - **Token type mismatch:** a tenant token on a platform route, or a platform token on a tenant route, returns `403 permission_denied`.
 - **Caching:** token responses carry `Cache-Control: no-store`.
+- **Rate limits:** login and refresh are rate limited across all replicas ([ADR 0007](adr/0007-audit-trail-permission-cache-and-rate-limits.md), `docs/configuration.md`). An exceeded limit returns `429 rate_limited` with `Retry-After` in seconds, and does not verify the credentials. Login is limited per client address and per account (tenant code and email, or platform email, case-insensitive); refresh per client address. Wait for `Retry-After` before retrying.
 
 ## Tenants and members
 
@@ -124,6 +125,20 @@ Contract: `api/openapi.yaml`. Policy: [ADR 0005](adr/0005-roles-and-effective-pe
   - Removing the last active administrator is `409`. The same applies to `PATCH status=inactive` and `DELETE` on the member.
 - **Effective permissions:** `GET /api/v1/users/{member_id}/permissions` returns `{member_id, permissions}`, sorted.
 - **Tenant creation** (`POST /api/v1/platform/tenants`) requires `admin: {email, password}` and creates the tenant, its system role and its first administrator in one transaction.
+
+## Audit history
+
+Contract: `api/openapi.yaml`. Policy: [ADR 0007](adr/0007-audit-trail-permission-cache-and-rate-limits.md). Event catalog: `docs/events.md`.
+
+- **List:** `GET /api/v1/audit-logs` (`audit:list`) returns the caller's tenant history, newest first, in keyset pages (`page_size`, `cursor`). This is the only collection ordered newest first. Filters:
+  - `event`: an event name such as `role.created`;
+  - `actor_user_id`: a user ID;
+  - `target_type` (`tenant`, `user`, `membership`, `role` or `session`), optionally with `target_id`, which requires `target_type`;
+  - `since` (inclusive) and `until` (exclusive): RFC 3339 timestamps, with `since` before `until`.
+  Invalid filters return `422 validation_failed`.
+- **Read:** `GET /api/v1/audit-logs/{audit_log_id}` (`audit:read`).
+- **Fields:** each entry has `id`, `event`, `schema_version`, `actor_user_id`, `actor_membership_id`, `target_type`, `target_id`, `request_id`, `outcome`, `metadata` (always an object) and `created_at`. The actor and target fields are `null` when absent. `actor_membership_id` is `null` for a platform administrator's action.
+- **Read-only:** history cannot be changed through the API, or in the database.
 
 ## Order of checks
 

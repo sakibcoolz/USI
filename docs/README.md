@@ -22,6 +22,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [Permission catalog](permissions.md)
 - [Error catalog](error-catalog.md)
 - [Events and audit taxonomy](events.md)
+- [Performance: workload and measured query plans](performance.md)
 - [Configuration reference](configuration.md)
 - [Deployment and operations](deployment.md)
 - [Observability](observability.md)
@@ -37,6 +38,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [ADR 0004: Access tokens, sessions and platform login](adr/0004-access-tokens-and-sessions.md)
 - [ADR 0005: Roles, effective permissions and the first administrator](adr/0005-roles-and-effective-permissions.md)
 - [ADR 0006: Router authorization and tenant-isolation verification](adr/0006-router-authorization-and-isolation-testing.md)
+- [ADR 0007: Transactional audit trail, versioned permission cache and shared rate limits](adr/0007-audit-trail-permission-cache-and-rate-limits.md)
 - [Glossary](glossary.md)
 - [Contributing guide](../CONTRIBUTING.md)
 

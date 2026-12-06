@@ -44,6 +44,21 @@ Cover correct and incorrect passwords, generic login failure, expired tokens, wr
 
 Apply all migrations to an empty database and verify repeatable seeds. Test database constraints directly. Use representative tenant sizes to inspect query plans for member lists, role resolution and audit history. Record the dataset, query and measured result; avoid brittle wall-clock assertions in normal CI.
 
+`tests/integration/plans_test.go` does this on every integration run. It loads a 50,000-member, 300,000-entry workload, runs each list query through its repository with `EXPLAIN ANALYZE`, and asserts plan shape and rows read, not time. `docs/performance.md` records the workload and the measurements.
+
+## Audit, cache and rate-limit cases
+
+These cases are implemented in `tests/integration/audit_test.go` ([ADR 0007](adr/0007-audit-trail-permission-cache-and-rate-limits.md)):
+
+- every change and login writes its entry, with the actor, target, tenant and the response's request ID;
+- filters and keyset pages return exactly the expected history, and another tenant's entries are `404` and never listed;
+- after login, refresh, reuse, logout, member creation and tenant bootstrap, no password, token or password hash appears anywhere in `audit_logs`;
+- a change that fails part way leaves no success entry, and a blocked audit insert prevents the change itself, including the session a login would open;
+- two replicas with separate warm caches share one database: a revocation through one is enforced by the other on its next request, and so is a grant;
+- rate limits count across replicas, normalize the account, answer `429` with `Retry-After`, roll over with the window, and store only hashes.
+
+Unit tests cover the same rules with fakes, and use `internal/audit/audittest.Recorder`, which validates every entry as the repository does.
+
 ## Quality gates
 
 Pull requests must pass formatting, linting, unit tests, PostgreSQL integration tests, race detection where applicable, OpenAPI validation, static security analysis, dependency checks and secret scanning. New behavior requires tests; bug fixes require a regression test.

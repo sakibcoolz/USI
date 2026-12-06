@@ -18,6 +18,10 @@ Configuration is supplied through environment variables or an approved secret ma
 | `JWT_AUDIENCE` | `aud` claim issued and required; no spaces | `usi-api` | No | Phase 4 |
 | `ACCESS_TOKEN_TTL` | access-token lifetime, 1m to 15m | `10m` | No | Phase 4 |
 | `REFRESH_TOKEN_TTL` | absolute session lifetime from login, 1h to 720h; rotation does not extend it | `168h` | No | Phase 4 |
+| `AUTHZ_CACHE_SIZE` | per-replica permission cache, in memberships, 0 to 1000000; `0` disables it | `10000` | No | Phase 7 |
+| `RATE_LIMIT_LOGIN_IP` | login attempts per client address, as `N/window` such as `20/1m`; `0` disables | `20/1m` | No | Phase 7 |
+| `RATE_LIMIT_LOGIN_ACCOUNT` | login attempts per tenant code and email, or per platform email | `10/15m` | No | Phase 7 |
+| `RATE_LIMIT_REFRESH_IP` | refresh attempts per client address | `60/1m` | No | Phase 7 |
 
 ## Rules
 
@@ -29,3 +33,6 @@ Configuration is supplied through environment variables or an approved secret ma
 - Changing `JWT_SIGNING_KEY` invalidates outstanding access tokens (at most `ACCESS_TOKEN_TTL` old); clients recover with one refresh.
 
 Configuration changes that affect security or compatibility require documentation and tests.
+- Rate-limit windows are between `1s` and `24h`, and `N` is at least 1. The counters are shared by every replica through PostgreSQL, so each limit applies to the whole deployment, not per replica. See [ADR 0007](adr/0007-audit-trail-permission-cache-and-rate-limits.md).
+- The permission cache is always correct, at any size: every request reads the tenant's `authz_version` and only an entry for that version is used. The size bounds memory, about 100 bytes plus the permission keys per cached membership. Size it at about the number of memberships active at once on one replica.
+- Size `DB_MAX_OPEN_CONNS` against the database connection budget across all replicas (`docs/deployment.md`).
