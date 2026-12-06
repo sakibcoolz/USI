@@ -1,10 +1,11 @@
 # ADR 0005: Roles, effective permissions and the first administrator
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-04
 - Deciders: USI maintainers
 - Supersedes:
 - Superseded by:
+- Amended by: [ADR 0006](0006-router-authorization-and-isolation-testing.md) (the router enforces route permissions); [ADR 0007](0007-audit-trail-permission-cache-and-rate-limits.md) (effective permissions are cached per replica, keyed by `authz_version`)
 
 ## Context
 

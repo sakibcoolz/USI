@@ -5,6 +5,7 @@
 - Deciders:
 - Supersedes:
 - Superseded by:
+- Amended by:
 
 ## Context
 

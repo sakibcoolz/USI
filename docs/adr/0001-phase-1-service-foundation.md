@@ -1,10 +1,11 @@
 # ADR 0001: Phase 1 service foundation
 
-- Status: Proposed
+- Status: Accepted (2026-12-06)
 - Date: 2026-12-04
 - Deciders: USI maintainers
 - Supersedes:
 - Superseded by:
+- Amended by: [ADR 0004](0004-access-tokens-and-sessions.md) (the router authenticates bearer tokens); [ADR 0006](0006-router-authorization-and-isolation-testing.md) (the router enforces access classes and permissions)
 
 ## Context
 

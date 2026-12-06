@@ -135,7 +135,6 @@ The integration suite (about 30 seconds) covers:
 - **No CORS.** Browser clients must be served from the API's origin, as `/docs` is. The Swagger UI page loads pinned assets from jsDelivr, so viewing it needs network access; `/openapi.yaml` does not.
 - **Observability is structured logs only.** The metrics and tracing described in [observability](docs/observability.md) are not implemented.
 - **Large-database migrations.** Migration 0008 builds indexes inside its transaction and blocks writes to four tables while it runs. On a large existing database, run it in a maintenance window.
-- **Decision status.** ADRs 0001 to 0008 are still *Proposed*.
 
 ## Development
 
