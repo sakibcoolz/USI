@@ -27,14 +27,17 @@ import (
 
 const userOps = "20000000-0000-7000-8000-000000000004"
 
-// testPrincipalHeader selects a fixture principal. Phase 4 replaces it with
-// bearer tokens; until then it stands in for verified authentication state.
+// testPrincipalHeader selects a fixture principal. These Phase 3 service
+// tests use a stub authenticator with declared permissions, so they can
+// test service policy independently of role fixtures. The production
+// authenticator and real tokens are exercised in auth_test.go, rbac_test.go
+// and isolation_test.go.
 const testPrincipalHeader = "X-Test-Principal"
 
 var memberPermissions = []string{"user:create", "user:read", "user:list", "user:update", "user:delete"}
 
-// principals are built from seed fixtures. Permissions are declared here
-// rather than resolved from roles, which Phase 6 adds.
+// principals are built from seed fixtures. Permissions are declared here,
+// not resolved from roles; the router still enforces them (ADR 0006).
 var principals = map[string]principal.Principal{
 	"alice@acme":   principal.ForTenant(userAlice, tenantAcme, memberAliceAcme, append([]string{"tenant:read", "tenant:update"}, memberPermissions...)...),
 	"alice@globex": principal.ForTenant(userAlice, tenantGlobex, memberAliceGlobex, memberPermissions...),

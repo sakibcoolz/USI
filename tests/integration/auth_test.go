@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -44,6 +45,7 @@ type authAPI struct {
 	db      *sql.DB
 	handler http.Handler
 	tokens  *session.AccessTokens
+	routes  []httpx.Route
 }
 
 func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
@@ -89,7 +91,9 @@ func newAuthAPI(t *testing.T, db *sql.DB, now func() time.Time) *authAPI {
 		t.Fatal(err)
 	}
 	rbac.NewHandler(roles).Routes(rt)
-	return &authAPI{t: t, db: db, handler: rt.Handler(), tokens: tokens}
+	// The same middleware chain as cmd/api, so error bodies carry request IDs.
+	h := httpx.Chain(rt.Handler(), httpx.WithRequestID(slog.New(slog.DiscardHandler)), httpx.WithAccessLog, httpx.WithRecovery)
+	return &authAPI{t: t, db: db, handler: h, tokens: tokens, routes: rt.Routes()}
 }
 
 type tokenBody struct {
@@ -106,6 +110,7 @@ type tokenBody struct {
 type authResponse struct {
 	Status int
 	Header http.Header
+	Body   []byte
 	Data   json.RawMessage `json:"data"`
 	Error  struct {
 		Code string `json:"code"`
@@ -114,8 +119,9 @@ type authResponse struct {
 
 func (a *authAPI) do(method, path, bearer string, body any) authResponse {
 	a.t.Helper()
-	var raw []byte
-	if body != nil {
+	// A []byte body is sent as is, so tests can send malformed JSON.
+	raw, isRaw := body.([]byte)
+	if body != nil && !isRaw {
 		var err error
 		if raw, err = json.Marshal(body); err != nil {
 			a.t.Fatal(err)
@@ -128,7 +134,7 @@ func (a *authAPI) do(method, path, bearer string, body any) authResponse {
 	}
 	rec := httptest.NewRecorder()
 	a.handler.ServeHTTP(rec, req)
-	res := authResponse{Status: rec.Code, Header: rec.Header()}
+	res := authResponse{Status: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes()}
 	if rec.Body.Len() > 0 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			a.t.Fatalf("%s %s: decode %q: %v", method, path, rec.Body.String(), err)
