@@ -10,6 +10,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sakibcoolz/USI/api"
+	"github.com/sakibcoolz/USI/internal/apidocs"
 	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/platform/health"
 	"github.com/sakibcoolz/USI/internal/platform/httpx"
@@ -79,7 +81,11 @@ func registeredRoutes(t *testing.T) []httpx.Route {
 		t.Fatal(err)
 	}
 	rt := &httpx.Router{}
-	registerRoutes(rt, handlers{health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil),
+	docs, err := apidocs.NewHandler(api.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerRoutes(rt, handlers{docs: docs, health: h, sessions: session.NewHandler(nil), tenants: tenant.NewHandler(nil),
 		users: user.NewHandler(nil), roles: rbac.NewHandler(nil), audits: audit.NewHandler(nil)})
 	return rt.Routes()
 }

@@ -4,10 +4,15 @@ GO            ?= go
 STATICCHECK   := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK   := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 REDOCLY       := @redocly/cli@2.82.0
+# Values from .env, as Docker Compose reads them. The environment wins.
+env_value     = $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null)
+POSTGRES_PORT ?= $(or $(call env_value,POSTGRES_PORT),5432)
+API_PORT      ?= $(or $(call env_value,API_PORT),8080)
 # Local integration database; override for CI or another host.
-USI_TEST_DATABASE_URL ?= postgres://usi:$(shell sed -n 's/^POSTGRES_PASSWORD=//p' .env 2>/dev/null)@localhost:5432/usi?sslmode=disable
+USI_TEST_DATABASE_URL ?= postgres://usi:$(call env_value,POSTGRES_PASSWORD)@localhost:$(POSTGRES_PORT)/usi?sslmode=disable
+BASE_URL      ?= http://localhost:$(API_PORT)
 
-.PHONY: help up down logs migrate migrate-status seed fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph jwt-key
+.PHONY: help up down logs migrate migrate-status seed fmt fmt-check vet lint test test-integration openapi-lint vulncheck check graph jwt-key walkthrough
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -62,6 +67,9 @@ jwt-key: ## Append a random JWT_SIGNING_KEY to .env unless one is set
 	@test -f .env || { echo ".env not found: cp .env.example .env first"; exit 1; }
 	@if grep -q '^JWT_SIGNING_KEY=.' .env; then echo "JWT_SIGNING_KEY is already set in .env"; \
 	else echo "JWT_SIGNING_KEY=$$(openssl rand -base64 32)" >> .env && echo "added JWT_SIGNING_KEY to .env"; fi
+
+walkthrough: ## Run the API walkthrough against a running, seeded service (BASE_URL, default http://localhost:8080)
+	@BASE_URL='$(BASE_URL)' scripts/walkthrough.sh
 
 graph: ## Rebuild the Graphify code index (AST only, no API cost)
 	graphify update .

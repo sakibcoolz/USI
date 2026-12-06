@@ -18,6 +18,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 ## Engineering references
 
 - [Design summary](design.md)
+- [API walkthrough: login to a protected request](walkthrough.md)
 - [Entity-relationship diagram](er-diagram.md)
 - [Permission catalog](permissions.md)
 - [Error catalog](error-catalog.md)
@@ -39,6 +40,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [ADR 0005: Roles, effective permissions and the first administrator](adr/0005-roles-and-effective-permissions.md)
 - [ADR 0006: Router authorization and tenant-isolation verification](adr/0006-router-authorization-and-isolation-testing.md)
 - [ADR 0007: Transactional audit trail, versioned permission cache and shared rate limits](adr/0007-audit-trail-permission-cache-and-rate-limits.md)
+- [ADR 0008: Published API reference](adr/0008-published-api-reference.md)
 - [Glossary](glossary.md)
 - [Contributing guide](../CONTRIBUTING.md)
 
@@ -57,7 +59,7 @@ Deliver each phase in a separate pull request with its tests and acceptance evid
 
 ## Contract and navigation policy
 
-Swagger/OpenAPI defines the HTTP contract. Add or change request schemas, responses, authentication and required permissions before implementing an endpoint; validate the specification and implementation in the same pull request.
+Swagger/OpenAPI defines the HTTP contract. A running service publishes it at `/openapi.yaml` and renders it with Swagger UI at `/docs`. Add or change request schemas, responses, authentication and required permissions before implementing an endpoint; validate the specification and implementation in the same pull request.
 
 Graphify is the code-navigation reference. Generate the initial index during Phase 1 after Go source exists. Consult it before changes, confirm findings in source and refresh it after structural changes. Graphify never overrides source code, tests or these documents.
 

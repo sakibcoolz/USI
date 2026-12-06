@@ -59,6 +59,10 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	BcryptCost      int
 
+	// DocsEnabled publishes GET /openapi.yaml and the Swagger UI page at
+	// GET /docs (ADR 0008).
+	DocsEnabled bool
+
 	// AuthzCacheSize bounds the per-replica permission cache, in
 	// memberships; 0 disables it (ADR 0007).
 	AuthzCacheSize int
@@ -98,6 +102,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		ShutdownTimeout: l.duration("SHUTDOWN_TIMEOUT", 15*time.Second),
 		BcryptCost:      l.int("BCRYPT_COST", 12),
 
+		DocsEnabled:           l.bool("DOCS_ENABLED", true),
 		AuthzCacheSize:        l.int("AUTHZ_CACHE_SIZE", 10000),
 		RateLimitLoginIP:      l.rateLimit("RATE_LIMIT_LOGIN_IP", RateLimit{Limit: 20, Window: time.Minute}),
 		RateLimitLoginAccount: l.rateLimit("RATE_LIMIT_LOGIN_ACCOUNT", RateLimit{Limit: 10, Window: 15 * time.Minute}),
@@ -163,6 +168,19 @@ func (l *loader) duration(key string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+func (l *loader) bool(key string, def bool) bool {
+	v, ok := l.raw(key)
+	if !ok {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		l.fail(key, "must be true or false")
+		return def
+	}
+	return b
 }
 
 // rateLimit parses "N/duration", such as 20/1m, or "0" to disable.

@@ -189,6 +189,22 @@ func TestLoadScaleDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadDocsEnabled(t *testing.T) {
+	cfg, err := config.Load(env(validLocal()))
+	if err != nil || !cfg.DocsEnabled {
+		t.Fatalf("default DocsEnabled = %v, %v; want true", cfg.DocsEnabled, err)
+	}
+	m := validLocal()
+	m["DOCS_ENABLED"] = "false"
+	if cfg, err := config.Load(env(m)); err != nil || cfg.DocsEnabled {
+		t.Fatalf("DOCS_ENABLED=false: %v, %v", cfg.DocsEnabled, err)
+	}
+	m["DOCS_ENABLED"] = "maybe"
+	if _, err := config.Load(env(m)); err == nil || !strings.Contains(err.Error(), "DOCS_ENABLED") {
+		t.Fatalf("DOCS_ENABLED=maybe: err = %v", err)
+	}
+}
+
 func TestLoadRateLimits(t *testing.T) {
 	m := validLocal()
 	m["RATE_LIMIT_LOGIN_IP"] = "5/30s"

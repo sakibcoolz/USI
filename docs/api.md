@@ -69,6 +69,10 @@ Every response carries an `X-Request-ID` header equal to `meta.request_id`. A cl
 
 `GET /health/live` and `GET /health/ready` sit outside the `/api/v1` base path so infrastructure probes do not depend on API versioning. Both are public and use the standard envelope. Readiness returns `503 service_unavailable` when PostgreSQL cannot be reached within 2 seconds, and does not say which dependency failed.
 
+## API reference
+
+`GET /openapi.yaml` returns the embedded contract, byte for byte the file `api/openapi.yaml` the binary was built from. `GET /docs` renders it with Swagger UI from the same origin, so **Try it out** needs no CORS. Both are public, sit outside `/api/v1`, and are removed with `DOCS_ENABLED=false`. The UI page loads a pinned Swagger UI release with Subresource Integrity under a strict Content Security Policy ([ADR 0008](adr/0008-published-api-reference.md)). [`docs/walkthrough.md`](walkthrough.md) goes from login to a protected request.
+
 ## Pagination and filtering
 
 Use bounded cursor pagination for large collections. Default page size is 20 and maximum is 100 unless documented otherwise. Query parameters are `page_size` and `cursor`; an out-of-range `page_size` or a malformed `cursor` returns `422 validation_failed`. Cursors are opaque to clients. Internally they encode the `(created_at, id)` key of the last returned row, and repositories order by `created_at, id` and fetch one extra row to detect the next page (`internal/pagination`). Ordering must be deterministic with a unique tie-breaker. Filters are allow-listed, typed and tenant scoped. Counts must use the same predicates as data queries.
