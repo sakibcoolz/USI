@@ -1,6 +1,8 @@
 *
 !go.mod
 !go.sum
+!api/api.go
+!api/openapi.yaml
 !cmd/
 !internal/
 !migrations/

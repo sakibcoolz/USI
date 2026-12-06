@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: USI - Multi-Tenant User Management API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Multi-tenant user management API. Tenant context comes only from the
     verified access token; tenant identifiers in paths, queries, headers or
@@ -41,16 +41,41 @@ info:
     refresh are rate limited across all replicas (`429 rate_limited` with
     `Retry-After`).
 
-    Health endpoints live outside the versioned base path `/api/v1`.
+    Health endpoints and this documentation live outside the versioned base
+    path `/api/v1`.
+
+    ## Getting started
+
+    With the development seeds loaded (`make seed`), every seeded user's
+    password is `usi-dev-password`. In Swagger UI:
+
+    1. Open `POST /api/v1/auth/login`, choose **Try it out**, and send
+       `{"tenant_code": "acme", "email": "alice@example.com", "password":
+       "usi-dev-password"}`. Copy `data.access_token` from the response.
+    2. Choose **Authorize** and paste the access token (without `Bearer`).
+    3. Call a protected route, for example `GET /api/v1/users` or
+       `GET /api/v1/audit-logs`. Without the token the answer is `401`;
+       as `bob@example.com`, who lacks `user:list`, it is `403`; with
+       another tenant's identifier it is `404`.
+    4. When the access token expires (`401 token_expired`), send the
+       refresh token to `POST /api/v1/auth/refresh` for a new pair.
+       `POST /api/v1/auth/logout` ends the session.
+
+    Platform administrators (seeded: `ops@example.com`) sign in through
+    `POST /api/v1/platform/auth/login` instead, and use the
+    `/api/v1/platform/tenants` routes. `docs/walkthrough.md` in the
+    repository runs the same flow with `curl`.
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
 servers:
-  - url: http://localhost:8080
-    description: Local Docker Compose
+  - url: /
+    description: The service publishing this document (local Docker Compose serves it at http://localhost:8080/openapi.yaml)
 tags:
   - name: Health
     description: Liveness and readiness probes.
+  - name: Documentation
+    description: This specification and its interactive reference, served by the API itself (ADR 0008).
   - name: Authentication
     description: Tenant login, refresh-token rotation and logout.
   - name: Platform authentication
@@ -75,6 +100,58 @@ tags:
       append-only and never contain passwords, password hashes, tokens or
       authorization headers.
 paths:
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPISpec
+      summary: Download this OpenAPI specification
+      description: |
+        Returns the specification embedded in the running build, so it always
+        matches the routes the service implements. Disabled, and then `404`,
+        when `DOCS_ENABLED=false`.
+      tags: [Documentation]
+      security: []
+      x-usi-access: public
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/yaml:
+              schema:
+                type: string
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+  /docs:
+    get:
+      operationId: getAPIReference
+      summary: Open the interactive API reference (Swagger UI)
+      description: |
+        An HTML page that renders `/openapi.yaml` with Swagger UI from the same
+        origin, so **Try it out** calls this service directly. The page loads
+        a pinned Swagger UI release with Subresource Integrity and a strict
+        Content Security Policy. Disabled, and then `404`, when
+        `DOCS_ENABLED=false`.
+      tags: [Documentation]
+      security: []
+      x-usi-access: public
+      responses:
+        "200":
+          description: The Swagger UI page.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+            Content-Security-Policy:
+              description: Allows only the pinned Swagger UI assets, the page's own script and requests to this origin.
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                type: string
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
   /health/live:
     get:
       operationId: getLiveness

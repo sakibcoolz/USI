@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sakibcoolz/USI/api"
+	"github.com/sakibcoolz/USI/internal/apidocs"
 	"github.com/sakibcoolz/USI/internal/audit"
 	"github.com/sakibcoolz/USI/internal/auth"
 	"github.com/sakibcoolz/USI/internal/config"
@@ -194,8 +196,16 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 
 	// Every non-public route authenticates the bearer access token and
 	// re-checks its session on each request (ADR 0004).
+	var docs *apidocs.Handler
+	if cfg.DocsEnabled {
+		if docs, err = apidocs.NewHandler(api.Spec); err != nil {
+			return nil, err
+		}
+	}
+
 	rt := &httpx.Router{Authenticate: sessionHandler.Authenticate}
 	registerRoutes(rt, handlers{
+		docs:     docs,
 		health:   healthHandler,
 		sessions: sessionHandler,
 		tenants:  tenant.NewHandler(tenants),
@@ -212,6 +222,7 @@ func newHandler(ctx context.Context, logger *slog.Logger, db *sql.DB, cfg config
 }
 
 type handlers struct {
+	docs     *apidocs.Handler // nil when DOCS_ENABLED=false
 	health   *health.Handler
 	sessions *session.Handler
 	tenants  *tenant.Handler
@@ -231,4 +242,7 @@ func registerRoutes(rt *httpx.Router, h handlers) {
 	h.users.Routes(rt)
 	h.roles.Routes(rt)
 	h.audits.Routes(rt)
+	if h.docs != nil {
+		h.docs.Routes(rt)
+	}
 }
