@@ -125,6 +125,17 @@ Contract: `api/openapi.yaml`. Policy: [ADR 0005](adr/0005-roles-and-effective-pe
 - **Effective permissions:** `GET /api/v1/users/{member_id}/permissions` returns `{member_id, permissions}`, sorted.
 - **Tenant creation** (`POST /api/v1/platform/tenants`) requires `admin: {email, password}` and creates the tenant, its system role and its first administrator in one transaction.
 
+## Order of checks
+
+Protected requests are checked in this order, and the first failure answers ([ADR 0006](adr/0006-router-authorization-and-isolation-testing.md)):
+
+1. **Authentication:** `401`.
+2. **Route authorization:** `403 permission_denied`, decided before the body is read.
+3. **Decoding and validation:** `400` or `422`.
+4. **Resource lookup:** `404 resource_not_found`. Malformed, unknown and foreign identifiers get identical responses and cause no side effect.
+
+Tenant values in headers or query parameters are ignored. Tenant fields in a body are unknown fields (`400 invalid_json`).
+
 ## Idempotency and concurrency
 
 Document retry behavior for every mutation. Use database uniqueness constraints to make creation safe. Where lost updates matter, use a version or `updated_at` precondition and return `409` on conflict.

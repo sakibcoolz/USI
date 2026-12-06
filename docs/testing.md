@@ -28,6 +28,14 @@ Using tenant A and tenant B fixtures, test every tenant-owned operation:
 
 For a valid tenant-A token and tenant-B identifier, expect `404`, no leaked metadata and no side effect. Also test forged tenant values in path, query, body and headers.
 
+The matrix is implemented in `tests/integration/isolation_test.go` ([ADR 0006](adr/0006-router-authorization-and-isolation-testing.md)):
+
+- It iterates the registered route table, so a new route is covered automatically. If the new route takes a body, add a valid one to `validBody`.
+- It compares a digest of every table before and after each refused request.
+- It checks each error body exactly.
+
+`tests/static/tenant_scope_test.go` fails when repository SQL touches a tenant-owned table without `tenant_id`, or when it cannot resolve the SQL text statically.
+
 ## Authentication and RBAC cases
 
 Cover correct and incorrect passwords, generic login failure, expired tokens, wrong issuer or audience, invalid signatures, suspended tenants, inactive memberships, revoked sessions, concurrent refresh, refresh reuse, overlapping role grants, grant revocation and cache invalidation across replicas.

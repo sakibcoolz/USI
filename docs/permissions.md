@@ -19,7 +19,7 @@ Adding or renaming a key requires seed, OpenAPI, route mapping, tests, migration
 
 ## Operation classes
 
-Every route declares exactly one access class when it is registered (`httpx.Route.Access`) and in OpenAPI (`x-usi-access`). `TestRoutesMatchOpenAPI` fails when the two disagree. Tenant member routes also declare one permission (`httpx.Route.Permission` and `x-usi-permission`). Until the authentication and authorization middleware exists (Phases 4 to 6), the router refuses every non-public route with `401`, so nothing is reachable by accident.
+Every route declares exactly one access class when it is registered (`httpx.Route.Access`) and in OpenAPI (`x-usi-access`). `TestRoutesMatchOpenAPI` fails when the two disagree. Tenant member routes also declare one permission (`httpx.Route.Permission` and `x-usi-permission`). The router refuses every non-public route with `401` when no authenticator is configured, so nothing is reachable by accident.
 
 | Class | Who may call | Tenant context | Operations |
 |---|---|---|---|
@@ -49,4 +49,8 @@ Policy: [ADR 0005](adr/0005-roles-and-effective-permissions.md).
 - **Last administrator.** Unassigning the system role, deactivating or removing a member returns `409` when it would leave the tenant with no active holder of the system role.
 - **Catalog changes.** A migration that adds a key must grant it to every system role.
 
-Enforcement in Phase 3: the router authenticates and places the principal in the request context. Each service method then checks the access class and the route's permission before it touches the database. Phase 6 adds router-level permission middleware and keeps the service checks as defense in depth.
+Enforcement ([ADR 0006](adr/0006-router-authorization-and-isolation-testing.md)):
+
+- The router authenticates the caller, then enforces the route's access class and permission before the handler reads the request. A denied caller gets `403 permission_denied` whatever the body or identifiers.
+- Each service method repeats the check as defense in depth.
+- `TestEveryProtectedRouteIsDeniedByDefault` runs the real route table and fails if any protected route reaches its handler without the right principal.

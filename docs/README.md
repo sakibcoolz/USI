@@ -36,6 +36,7 @@ USI is a documentation-first multi-tenant user-management API in Go and PostgreS
 - [ADR 0003: Platform administrators and member onboarding](adr/0003-platform-admins-and-member-onboarding.md)
 - [ADR 0004: Access tokens, sessions and platform login](adr/0004-access-tokens-and-sessions.md)
 - [ADR 0005: Roles, effective permissions and the first administrator](adr/0005-roles-and-effective-permissions.md)
+- [ADR 0006: Router authorization and tenant-isolation verification](adr/0006-router-authorization-and-isolation-testing.md)
 - [Glossary](glossary.md)
 - [Contributing guide](../CONTRIBUTING.md)
 
